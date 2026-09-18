@@ -28,6 +28,7 @@ import com.app.nosatmosphereeffect.helper.PlaylistModeManager
 import com.app.nosatmosphereeffect.helper.SystemColorSyncPreferences
 import com.app.nosatmosphereeffect.helper.WallpaperFitHelper
 import com.app.nosatmosphereeffect.storage.FileTransactions
+import com.app.nosatmosphereeffect.storage.SavedPlaylists
 import com.app.nosatmosphereeffect.storage.PlaylistCollectionStore
 import com.app.nosatmosphereeffect.storage.PlaylistImageSource
 import com.app.nosatmosphereeffect.storage.SharedPreferencesTransactions
@@ -339,6 +340,7 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
         ioExecutor.execute {
             try {
                 WallpaperStorageCoordinator.runExclusive {
+                    SavedPlaylists.preserveCurrent(this)
                     val fileTransactions = mutableListOf<FileTransactions.ReplacementTransaction>()
                     val appPreferences =
                         getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE)
@@ -402,6 +404,7 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
                             atmosphereGlassEnabled,
                             glassSettings
                         )
+                        SavedPlaylists.preserveCurrent(this)
                         FileTransactions.commitAll(fileTransactions)
                     } catch (failure: Exception) {
                         FileTransactions.rollbackAll(fileTransactions, failure)
@@ -545,7 +548,8 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
         val wallpaperPreferences =
             getSharedPreferences(WALLPAPER_PREFERENCES, Context.MODE_PRIVATE)
         val preservedInterval = if (isEditExisting) {
-            wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
+            SavedPlaylists.rotation(this, intent)
+                ?: wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
         } else {
             0L
         }
@@ -628,14 +632,15 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
     }
 
     private fun loadExistingPlaylists() {
+        val sourceRoot = SavedPlaylists.sourceRoot(this, intent)
         loadCollection(
-            PlaylistModeManager.lightPlaylistDir(this),
-            File(filesDir, PlaylistModeManager.LIGHT_ORIGINALS_DIR),
+            File(sourceRoot, PlaylistModeManager.LIGHT_PLAYLIST_DIR),
+            File(sourceRoot, PlaylistModeManager.LIGHT_ORIGINALS_DIR),
             lightItems
         )
         loadCollection(
-            PlaylistModeManager.darkPlaylistDir(this),
-            File(filesDir, PlaylistModeManager.DARK_ORIGINALS_DIR),
+            File(sourceRoot, PlaylistModeManager.DARK_PLAYLIST_DIR),
+            File(sourceRoot, PlaylistModeManager.DARK_ORIGINALS_DIR),
             darkItems
         )
     }
@@ -673,7 +678,8 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
                         continue
                     }
                 }
-                val isEdited = item.optBoolean("isEdited", false) && wallpaper.isFile
+                // Reuse the saved rendering so current defaults cannot change its fit or crop.
+                val isEdited = wallpaper.isFile
                 val matrix = item.optJSONArray("matrix")?.let { values ->
                     FloatArray(values.length()) { position -> values.optDouble(position).toFloat() }
                 }?.takeIf(MatrixStatePolicy::isValid)

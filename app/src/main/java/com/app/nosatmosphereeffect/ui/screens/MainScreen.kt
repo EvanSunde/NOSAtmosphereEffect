@@ -119,6 +119,7 @@ fun MainScreen(
     onPickMultipleImages: () -> Unit,
     onPickThemePlaylists: () -> Unit,
     onEditExistingPlaylist: () -> Unit,
+    onSavedPlaylists: () -> Unit,
     onAdvancedSettings: () -> Unit,
     onTitleTap: () -> Unit,
     rendererStatus: RendererStatusUiModel? = null
@@ -269,7 +270,8 @@ fun MainScreen(
             onPickSingle = { showImageSheet = false; onPickSingleImage() },
             onPickMultiple = { showImageSheet = false; onPickMultipleImages() },
             onPickThemePlaylists = { showImageSheet = false; onPickThemePlaylists() },
-            onEditExisting = { showImageSheet = false; onEditExistingPlaylist() }
+            onEditExisting = { showImageSheet = false; onEditExistingPlaylist() },
+            onSavedPlaylists = { showImageSheet = false; onSavedPlaylists() }
         )
     }
 
@@ -856,6 +858,7 @@ fun WallpaperModeSheet(
     onPickSingle: () -> Unit,
     onPickMultiple: () -> Unit,
     onPickThemePlaylists: () -> Unit,
+    onSavedPlaylists: () -> Unit,
     onEditExisting: (() -> Unit)? = null
 ) {
     ModalBottomSheet(
@@ -891,6 +894,12 @@ fun WallpaperModeSheet(
                 subtitle = "Separate wallpapers for light and dark themes",
                 icon = Icons.Rounded.Brightness6,
                 onClick = onPickThemePlaylists
+            )
+            ModeOption(
+                title = "Saved playlists",
+                subtitle = "Open, rename, or delete your saved collections",
+                icon = Icons.Rounded.Collections,
+                onClick = onSavedPlaylists
             )
             if (isPlaylistMode && onEditExisting != null) {
                 ModeOption(

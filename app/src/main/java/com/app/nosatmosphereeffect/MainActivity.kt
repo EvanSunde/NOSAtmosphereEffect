@@ -132,6 +132,11 @@ class MainActivity : ComponentActivity() {
                     onPickMultipleImages = { pickMultipleImages.launch("image/*") },
                     onPickThemePlaylists = { launchThemePlaylistEditor(editExisting = false) },
                     onEditExistingPlaylist = { launchEditExistingPlaylist() },
+                    onSavedPlaylists = {
+                        startActivity(Intent(this, com.app.nosatmosphereeffect.activity.SavedPlaylistsActivity::class.java).apply {
+                            putExtra("EFFECT_ID", getActiveEffectType() ?: "ORIGINAL")
+                        })
+                    },
                     onAdvancedSettings = { openAdvancedSettings() },
                     onTitleTap = { handleTitleTap() }
                 )

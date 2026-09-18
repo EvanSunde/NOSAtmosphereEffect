@@ -27,6 +27,7 @@ import com.app.nosatmosphereeffect.helper.SystemColorSyncPreferences
 import com.app.nosatmosphereeffect.helper.WallpaperFitHelper
 import com.app.nosatmosphereeffect.image.BitmapDecoder
 import com.app.nosatmosphereeffect.image.BitmapStore
+import com.app.nosatmosphereeffect.storage.SavedPlaylists
 import com.app.nosatmosphereeffect.storage.FileTransactions
 import com.app.nosatmosphereeffect.storage.SharedPreferencesTransactions
 import com.app.nosatmosphereeffect.storage.WallpaperStorageCoordinator
@@ -264,6 +265,7 @@ abstract class BaseCropActivity : ComponentActivity() {
         ioExecutor.execute {
             try {
                 WallpaperStorageCoordinator.runExclusive {
+                    SavedPlaylists.preserveCurrent(this)
                     val source = sourceBitmap
                         ?: throw IOException("The original wallpaper image is unavailable")
                     val fileTransactions = mutableListOf<FileTransactions.ReplacementTransaction>()

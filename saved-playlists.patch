@@ -1,0 +1,705 @@
+diff --git a/README.md b/README.md
+index f431434..1ecdecd 100644
+--- a/README.md
++++ b/README.md
+@@ -79,6 +79,20 @@ After selecting an effect, you will be prompted to choose your wallpaper mode:
+ 
+ * **Edit Existing Playlist:** If you already have a standard or theme-based playlist running, this option loads your saved wallpapers (including their exact zoom and crop settings). You can remove images, add new ones, or tweak existing crops without starting over. The playlist editor also allows you to define a default crop setting for newly added images.
+ 
++#### Saved playlists
++
++Open **Wallpaper mode → Saved playlists** to keep multiple independent collections.
++Use **New playlist** or **New theme playlists** to create another collection. Each
++applied playlist is saved automatically with its images, originals, crop/fit data,
++and rotation interval. Use **Rename** to name your collections.
++
++Applying a single image or another playlist preserves the previous collection.
++To switch back, open a saved playlist, review it, and tap **Apply**. Cancelling the
++editor leaves the running wallpaper unchanged. Edits are saved as new snapshots;
++older snapshots remain available until you delete them. Deleting a saved copy does
++not stop the currently applied wallpaper. Snapshots use additional device storage.
++Playlists already deleted by older versions cannot be recovered.
++
+ ### 3\. Application & Activation
+ 
+ Please follow these simple steps to apply the wallpaper:
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 303fca2..16d0724 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -64,6 +64,7 @@
+ 
+         <activity android:name=".activity.MultiImageCropActivity" />
+         <activity android:name=".activity.PlaylistEditorActivity"/>
++        <activity android:name=".activity.SavedPlaylistsActivity" android:exported="false" />
+         <activity android:name=".activity.ThemePlaylistEditorActivity" />
+         <activity android:name=".activity.PaletteDiagnosticsActivity" />
+ 
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/MainActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/MainActivity.kt
+index ed95eac..2969a8a 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/MainActivity.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/MainActivity.kt
+@@ -132,6 +132,11 @@ class MainActivity : ComponentActivity() {
+                     onPickMultipleImages = { pickMultipleImages.launch("image/*") },
+                     onPickThemePlaylists = { launchThemePlaylistEditor(editExisting = false) },
+                     onEditExistingPlaylist = { launchEditExistingPlaylist() },
++                    onSavedPlaylists = {
++                        startActivity(Intent(this, com.app.nosatmosphereeffect.activity.SavedPlaylistsActivity::class.java).apply {
++                            putExtra("EFFECT_ID", getActiveEffectType() ?: "ORIGINAL")
++                        })
++                    },
+                     onAdvancedSettings = { openAdvancedSettings() },
+                     onTitleTap = { handleTitleTap() }
+                 )
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/activity/BaseCropActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/activity/BaseCropActivity.kt
+index 116476f..bdc962d 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/activity/BaseCropActivity.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/activity/BaseCropActivity.kt
+@@ -27,6 +27,7 @@ import com.app.nosatmosphereeffect.helper.SystemColorSyncPreferences
+ import com.app.nosatmosphereeffect.helper.WallpaperFitHelper
+ import com.app.nosatmosphereeffect.image.BitmapDecoder
+ import com.app.nosatmosphereeffect.image.BitmapStore
++import com.app.nosatmosphereeffect.storage.SavedPlaylists
+ import com.app.nosatmosphereeffect.storage.FileTransactions
+ import com.app.nosatmosphereeffect.storage.SharedPreferencesTransactions
+ import com.app.nosatmosphereeffect.storage.WallpaperStorageCoordinator
+@@ -264,6 +265,7 @@ abstract class BaseCropActivity : ComponentActivity() {
+         ioExecutor.execute {
+             try {
+                 WallpaperStorageCoordinator.runExclusive {
++                    SavedPlaylists.preserveCurrent(this)
+                     val source = sourceBitmap
+                         ?: throw IOException("The original wallpaper image is unavailable")
+                     val fileTransactions = mutableListOf<FileTransactions.ReplacementTransaction>()
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/activity/EffectSelectionActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/activity/EffectSelectionActivity.kt
+index 70a92e1..b2383b7 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/activity/EffectSelectionActivity.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/activity/EffectSelectionActivity.kt
+@@ -84,6 +84,12 @@ class EffectSelectionActivity : ComponentActivity() {
+                         onDismiss = { pendingMode = false },
+                         onPickSingle = { pendingMode = false; pickSingleImage.launch("image/*") },
+                         onPickMultiple = { pendingMode = false; pickMultipleImages.launch("image/*") },
++                        onSavedPlaylists = {
++                            pendingMode = false
++                            startActivity(Intent(this, SavedPlaylistsActivity::class.java).apply {
++                                putExtra("EFFECT_ID", selectedEffectId)
++                            })
++                        },
+                         onPickThemePlaylists = {
+                             pendingMode = false
+                             launchThemePlaylistEditor()
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/activity/PlaylistEditorActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/activity/PlaylistEditorActivity.kt
+index 4bbb04b..df8a356 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/activity/PlaylistEditorActivity.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/activity/PlaylistEditorActivity.kt
+@@ -27,6 +27,7 @@ import com.app.nosatmosphereeffect.helper.PlaylistModeManager
+ import com.app.nosatmosphereeffect.helper.SystemColorSyncPreferences
+ import com.app.nosatmosphereeffect.helper.WallpaperFitHelper
+ import com.app.nosatmosphereeffect.storage.FileTransactions
++import com.app.nosatmosphereeffect.storage.SavedPlaylists
+ import com.app.nosatmosphereeffect.storage.PlaylistCollectionStore
+ import com.app.nosatmosphereeffect.storage.PlaylistImageSource
+ import com.app.nosatmosphereeffect.storage.SharedPreferencesTransactions
+@@ -344,6 +345,7 @@ class PlaylistEditorActivity : ComponentActivity() {
+         ioExecutor.execute {
+             try {
+                 WallpaperStorageCoordinator.runExclusive {
++                    SavedPlaylists.preserveCurrent(this)
+                     val fileTransactions = mutableListOf<FileTransactions.ReplacementTransaction>()
+                     val appPreferences =
+                         getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE)
+@@ -380,6 +382,7 @@ class PlaylistEditorActivity : ComponentActivity() {
+                             atmosphereGlassEnabled,
+                             glassSettings
+                         )
++                        SavedPlaylists.preserveCurrent(this)
+                         FileTransactions.commitAll(fileTransactions)
+                     } catch (failure: Exception) {
+                         FileTransactions.rollbackAll(fileTransactions, failure)
+@@ -485,7 +488,8 @@ class PlaylistEditorActivity : ComponentActivity() {
+         val wallpaperPreferences =
+             getSharedPreferences(WALLPAPER_PREFERENCES, Context.MODE_PRIVATE)
+         val preservedRotation = if (isEditExisting) {
+-            wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
++            SavedPlaylists.rotation(this, intent)
++                ?: wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
+         } else {
+             null
+         }
+@@ -595,8 +599,9 @@ class PlaylistEditorActivity : ComponentActivity() {
+     }
+ 
+     private fun loadExistingPlaylist() {
+-        val playlistDir = PlaylistModeManager.standardPlaylistDir(this)
+-        val originalsDir = File(filesDir, PlaylistModeManager.STANDARD_ORIGINALS_DIR)
++        val sourceRoot = SavedPlaylists.sourceRoot(this, intent)
++        val playlistDir = File(sourceRoot, PlaylistModeManager.STANDARD_PLAYLIST_DIR)
++        val originalsDir = File(sourceRoot, PlaylistModeManager.STANDARD_ORIGINALS_DIR)
+         val metaFile = File(playlistDir, "metadata.json")
+ 
+         if (!metaFile.isFile) {
+@@ -618,23 +623,16 @@ class PlaylistEditorActivity : ComponentActivity() {
+                         return@repeat
+                     }
+                 }
+-                val savedEdited = item.optBoolean("isEdited", false) && wallpaper.isFile
++                // Reuse the saved rendering so current defaults cannot change its fit or crop.
++                val savedEdited = wallpaper.isFile
+                 val matrix = item.optJSONArray("matrix")?.let { values ->
+                     FloatArray(values.length()) { position ->
+                         values.getDouble(position).toFloat()
+                     }
+                 }?.takeIf(MatrixStatePolicy::isValid)
+ 
+-                val fitMode = if (savedEdited) {
+-                    item.optString("fitMode", defaultFitMode).ifEmpty { defaultFitMode }
+-                } else {
+-                    defaultFitMode
+-                }
+-                val fillMode = if (savedEdited) {
+-                    item.optString("fillMode", defaultFillMode).ifEmpty { defaultFillMode }
+-                } else {
+-                    defaultFillMode
+-                }
++                val fitMode = item.optString("fitMode", defaultFitMode).ifEmpty { defaultFitMode }
++                val fillMode = item.optString("fillMode", defaultFillMode).ifEmpty { defaultFillMode }
+ 
+                 playlistItems += PlaylistItem(
+                     originalUri = Uri.fromFile(source),
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/activity/SavedPlaylistsActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/activity/SavedPlaylistsActivity.kt
+new file mode 100644
+index 0000000..9bafd79
+--- /dev/null
++++ b/app/src/main/java/com/app/nosatmosphereeffect/activity/SavedPlaylistsActivity.kt
+@@ -0,0 +1,165 @@
++package com.app.nosatmosphereeffect.activity
++
++import android.content.ClipData
++import android.content.Intent
++import android.os.Bundle
++import androidx.activity.ComponentActivity
++import androidx.activity.compose.setContent
++import androidx.activity.enableEdgeToEdge
++import androidx.activity.result.contract.ActivityResultContracts
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++import com.app.nosatmosphereeffect.storage.SavedPlaylist
++import com.app.nosatmosphereeffect.storage.SavedPlaylists
++import com.app.nosatmosphereeffect.storage.WallpaperStorageCoordinator
++import com.app.nosatmosphereeffect.ui.theme.AtmoEngineTheme
++import java.util.concurrent.Executors
++
++class SavedPlaylistsActivity : ComponentActivity() {
++    private val ioExecutor = Executors.newSingleThreadExecutor()
++    private var playlists by mutableStateOf<List<SavedPlaylist>>(emptyList())
++    private var busy by mutableStateOf(false)
++    private var error by mutableStateOf<String?>(null)
++
++    private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
++        if (uris.isNotEmpty()) {
++            startActivity(Intent(this, PlaylistEditorActivity::class.java).apply {
++                data = uris.first()
++                clipData = ClipData.newUri(contentResolver, "Images", uris.first()).also { clip ->
++                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
++                }
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++                putExtra("EFFECT_ID", intent.getStringExtra("EFFECT_ID") ?: "ORIGINAL")
++            })
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        enableEdgeToEdge()
++        setContent {
++            AtmoEngineTheme {
++                var rename by remember { mutableStateOf<SavedPlaylist?>(null) }
++                var deleting by remember { mutableStateOf<SavedPlaylist?>(null) }
++                var name by remember { mutableStateOf("") }
++                Surface(Modifier.fillMaxSize()) {
++                    Column(Modifier.safeDrawingPadding().padding(20.dp)) {
++                        TextButton(onClick = { finish() }) { Text("Back") }
++                        Text("Saved playlists", style = MaterialTheme.typography.headlineMedium)
++                        Text("Playlists are saved automatically when applied or replaced. Open one to review it, then tap Apply.",
++                            modifier = Modifier.padding(vertical = 12.dp))
++                        TextButton(enabled = !busy, onClick = { pickImages.launch("image/*") }) { Text("New playlist") }
++                        TextButton(enabled = !busy, onClick = {
++                            startActivity(Intent(this@SavedPlaylistsActivity, ThemePlaylistEditorActivity::class.java).apply {
++                                putExtra("EFFECT_ID", intent.getStringExtra("EFFECT_ID") ?: "ORIGINAL")
++                            })
++                        }) { Text("New theme playlists") }
++                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
++                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
++                        if (!busy && playlists.isEmpty()) {
++                            Text("No saved playlists yet. Create and apply a playlist to save it here.")
++                        }
++                        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                            items(playlists, key = { it.id }) { playlist ->
++                                Card(Modifier.fillMaxWidth()) {
++                                    Column(Modifier.padding(16.dp)) {
++                                        Text(playlist.name, style = MaterialTheme.typography.titleMedium)
++                                        Text(if (playlist.mode == "theme") "Light and dark playlists" else "Standard playlist")
++                                        Row {
++                                            TextButton(enabled = !busy, onClick = { open(playlist) }) { Text("Open") }
++                                            TextButton(enabled = !busy, onClick = {
++                                                name = playlist.name
++                                                rename = playlist
++                                            }) { Text("Rename") }
++                                            TextButton(enabled = !busy, onClick = { deleting = playlist }) { Text("Delete") }
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++                rename?.let { playlist ->
++                    AlertDialog(onDismissRequest = { rename = null }, title = { Text("Playlist name") },
++                        text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
++                        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
++                            val newName = name
++                            rename = null
++                            update { SavedPlaylists.store(this).rename(playlist.id, newName) }
++                        }) { Text("Save") } },
++                        dismissButton = { TextButton(onClick = { rename = null }) { Text("Cancel") } })
++                }
++                deleting?.let { playlist ->
++                    AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete saved playlist?") },
++                        text = { Text("Delete “${playlist.name}”? Your currently applied wallpaper will keep running.") },
++                        confirmButton = { TextButton(onClick = {
++                            deleting = null
++                            update { SavedPlaylists.store(this).delete(playlist.id) }
++                        }) { Text("Delete") } },
++                        dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } })
++                }
++            }
++        }
++    }
++
++    override fun onResume() {
++        super.onResume()
++        update {
++            // Import pre-upgrade collections once; do not recreate an explicitly deleted copy on resume.
++            val root = java.io.File(filesDir, "saved_playlists")
++            if (!root.exists()) {
++                SavedPlaylists.preserveCurrent(this)
++                if (!root.exists() && !root.mkdirs()) throw java.io.IOException("Could not create saved playlists")
++            }
++        }
++    }
++
++    private fun update(operation: () -> Unit) {
++        if (busy) return
++        busy = true
++        error = null
++        ioExecutor.execute {
++            try {
++                val updated = WallpaperStorageCoordinator.runExclusive {
++                    operation()
++                    SavedPlaylists.store(this).list()
++                }
++                runOnUiThread {
++                    if (!isDestroyed) {
++                        playlists = updated
++                        busy = false
++                    }
++                }
++            } catch (failure: Exception) {
++                android.util.Log.e("SavedPlaylists", "Could not access saved playlists", failure)
++                runOnUiThread {
++                    if (!isDestroyed) {
++                        error = "Could not access saved playlists. Check available storage and try again."
++                        busy = false
++                    }
++                }
++            }
++        }
++    }
++
++    override fun onDestroy() {
++        // Let an in-flight snapshot finish publishing atomically.
++        ioExecutor.shutdown()
++        super.onDestroy()
++    }
++
++    private fun open(playlist: SavedPlaylist) {
++        val target = if (playlist.mode == "theme") ThemePlaylistEditorActivity::class.java
++            else PlaylistEditorActivity::class.java
++        startActivity(Intent(this, target).apply {
++            putExtra("EDIT_EXISTING", true)
++            putExtra("EFFECT_ID", intent.getStringExtra("EFFECT_ID") ?: "ORIGINAL")
++            putExtra(SavedPlaylists.EXTRA_ID, playlist.id)
++        })
++    }
++}
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/activity/ThemePlaylistEditorActivity.kt b/app/src/main/java/com/app/nosatmosphereeffect/activity/ThemePlaylistEditorActivity.kt
+index 791e1d3..85c7213 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/activity/ThemePlaylistEditorActivity.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/activity/ThemePlaylistEditorActivity.kt
+@@ -28,6 +28,7 @@ import com.app.nosatmosphereeffect.helper.PlaylistModeManager
+ import com.app.nosatmosphereeffect.helper.SystemColorSyncPreferences
+ import com.app.nosatmosphereeffect.helper.WallpaperFitHelper
+ import com.app.nosatmosphereeffect.storage.FileTransactions
++import com.app.nosatmosphereeffect.storage.SavedPlaylists
+ import com.app.nosatmosphereeffect.storage.PlaylistCollectionStore
+ import com.app.nosatmosphereeffect.storage.PlaylistImageSource
+ import com.app.nosatmosphereeffect.storage.SharedPreferencesTransactions
+@@ -339,6 +340,7 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
+         ioExecutor.execute {
+             try {
+                 WallpaperStorageCoordinator.runExclusive {
++                    SavedPlaylists.preserveCurrent(this)
+                     val fileTransactions = mutableListOf<FileTransactions.ReplacementTransaction>()
+                     val appPreferences =
+                         getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE)
+@@ -402,6 +404,7 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
+                             atmosphereGlassEnabled,
+                             glassSettings
+                         )
++                        SavedPlaylists.preserveCurrent(this)
+                         FileTransactions.commitAll(fileTransactions)
+                     } catch (failure: Exception) {
+                         FileTransactions.rollbackAll(fileTransactions, failure)
+@@ -545,7 +548,8 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
+         val wallpaperPreferences =
+             getSharedPreferences(WALLPAPER_PREFERENCES, Context.MODE_PRIVATE)
+         val preservedInterval = if (isEditExisting) {
+-            wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
++            SavedPlaylists.rotation(this, intent)
++                ?: wallpaperPreferences.getLong(KEY_ROTATION_INTERVAL, 0L).coerceAtLeast(0L)
+         } else {
+             0L
+         }
+@@ -628,14 +632,15 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
+     }
+ 
+     private fun loadExistingPlaylists() {
++        val sourceRoot = SavedPlaylists.sourceRoot(this, intent)
+         loadCollection(
+-            PlaylistModeManager.lightPlaylistDir(this),
+-            File(filesDir, PlaylistModeManager.LIGHT_ORIGINALS_DIR),
++            File(sourceRoot, PlaylistModeManager.LIGHT_PLAYLIST_DIR),
++            File(sourceRoot, PlaylistModeManager.LIGHT_ORIGINALS_DIR),
+             lightItems
+         )
+         loadCollection(
+-            PlaylistModeManager.darkPlaylistDir(this),
+-            File(filesDir, PlaylistModeManager.DARK_ORIGINALS_DIR),
++            File(sourceRoot, PlaylistModeManager.DARK_PLAYLIST_DIR),
++            File(sourceRoot, PlaylistModeManager.DARK_ORIGINALS_DIR),
+             darkItems
+         )
+     }
+@@ -673,7 +678,8 @@ class ThemePlaylistEditorActivity : ComponentActivity() {
+                         continue
+                     }
+                 }
+-                val isEdited = item.optBoolean("isEdited", false) && wallpaper.isFile
++                // Reuse the saved rendering so current defaults cannot change its fit or crop.
++                val isEdited = wallpaper.isFile
+                 val matrix = item.optJSONArray("matrix")?.let { values ->
+                     FloatArray(values.length()) { position -> values.optDouble(position).toFloat() }
+                 }?.takeIf(MatrixStatePolicy::isValid)
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStore.kt b/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStore.kt
+new file mode 100644
+index 0000000..e6594df
+--- /dev/null
++++ b/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStore.kt
+@@ -0,0 +1,121 @@
++package com.app.nosatmosphereeffect.storage
++
++import java.io.File
++import java.io.IOException
++import java.io.StringWriter
++import java.security.MessageDigest
++import java.util.Properties
++import java.util.UUID
++
++internal data class SavedPlaylist(
++    val id: String,
++    val name: String,
++    val mode: String,
++    val rotationMinutes: Long,
++    val fingerprint: String
++)
++
++/** Immutable image snapshots; names can change without changing an editor's source files. */
++internal class SavedPlaylistStore(private val root: File) {
++    fun list(): List<SavedPlaylist> = root.listFiles().orEmpty()
++        .filter { it.isDirectory && !it.name.startsWith(".") }
++        .mapNotNull { directory ->
++            try { read(directory.name) } catch (_: Exception) { null }
++        }.sortedBy { it.name.lowercase() }
++
++    fun directory(id: String): File {
++        require(UUID.fromString(id).toString() == id) { "Invalid playlist ID" }
++        return File(root, id)
++    }
++
++    fun read(id: String): SavedPlaylist {
++        val properties = Properties().apply {
++            File(directory(id), "playlist.properties").inputStream().use { load(it) }
++        }
++        val mode = properties.getProperty("mode")
++        collectionNames(mode) // Validate before exposing paths to an editor.
++        return SavedPlaylist(id, properties.getProperty("name"), mode,
++            properties.getProperty("rotation").toLong().coerceAtLeast(0),
++            properties.getProperty("fingerprint"))
++    }
++
++    fun save(source: File, mode: String, rotationMinutes: Long, name: String? = null): SavedPlaylist {
++        val names = collectionNames(mode)
++        val digest = MessageDigest.getInstance("SHA-256")
++        digest.update("$mode:$rotationMinutes".toByteArray())
++        val files = names.flatMap { collection ->
++            val directory = File(source, collection)
++            if (!directory.isDirectory && !collection.endsWith("originals")) {
++                throw IOException("Missing playlist collection: $collection")
++            }
++            directory.walkTopDown().filter { it.isFile }.toList()
++        }.sortedBy { it.relativeTo(source).path }
++        if (files.none { it.name.startsWith("wallpaper_") }) throw IOException("Playlist is empty")
++        files.forEach { file ->
++            digest.update(file.relativeTo(source).path.toByteArray())
++            digest.update(file.length().toString().toByteArray())
++            file.inputStream().use { input ->
++                val buffer = ByteArray(64 * 1024)
++                while (true) {
++                    val count = input.read(buffer)
++                    if (count < 0) break
++                    digest.update(buffer, 0, count)
++                }
++            }
++        }
++        val fingerprint = digest.digest().joinToString("") { "%02x".format(it) }
++        list().firstOrNull { it.fingerprint == fingerprint }?.let { existing ->
++            return if (name == null) existing else rename(existing.id, name)
++        }
++        val id = UUID.randomUUID().toString()
++        val staged = File(root, ".$id.staged")
++        val saved = SavedPlaylist(id, name?.trim()?.takeIf { it.isNotEmpty() }
++            ?: "${if (mode == "theme") "Theme playlist" else "Playlist"} ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}",
++            mode, rotationMinutes.coerceAtLeast(0), fingerprint)
++        try {
++            FileTransactions.prepareEmptyDirectory(staged)
++            names.forEach { collection ->
++                val sourceDirectory = File(source, collection)
++                val destination = File(staged, collection)
++                if (!sourceDirectory.exists() && collection.endsWith("originals")) {
++                    FileTransactions.prepareEmptyDirectory(destination)
++                } else if (!sourceDirectory.copyRecursively(destination)) {
++                    throw IOException("Could not copy playlist")
++                }
++            }
++            write(staged, saved)
++            FileTransactions.moveReplacing(staged, directory(id))
++            return saved
++        } finally {
++            FileTransactions.deleteRecursively(staged)
++        }
++    }
++
++    fun rename(id: String, name: String): SavedPlaylist {
++        require(name.isNotBlank()) { "Enter a playlist name" }
++        val saved = read(id).copy(name = name.trim())
++        write(directory(id), saved)
++        return saved
++    }
++
++    fun delete(id: String) = FileTransactions.deleteRecursively(directory(id))
++
++    private fun write(directory: File, saved: SavedPlaylist) {
++        val properties = Properties().apply {
++            setProperty("name", saved.name)
++            setProperty("mode", saved.mode)
++            setProperty("rotation", saved.rotationMinutes.toString())
++            setProperty("fingerprint", saved.fingerprint)
++        }
++        val text = StringWriter().also { properties.store(it, null) }.toString()
++        FileTransactions.writeTextAtomically(File(directory, "playlist.properties"), text)
++    }
++
++    companion object {
++        fun collectionNames(mode: String): List<String> = when (mode) {
++            "standard" -> listOf("playlist", "playlist_originals")
++            "theme" -> listOf("playlist_light", "playlist_light_originals", "playlist_dark", "playlist_dark_originals")
++            else -> throw IllegalArgumentException("Unsupported playlist mode: $mode")
++        }
++    }
++}
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylists.kt b/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylists.kt
+new file mode 100644
+index 0000000..f44e9f9
+--- /dev/null
++++ b/app/src/main/java/com/app/nosatmosphereeffect/storage/SavedPlaylists.kt
+@@ -0,0 +1,26 @@
++package com.app.nosatmosphereeffect.storage
++
++import android.content.Context
++import android.content.Intent
++import com.app.nosatmosphereeffect.helper.PlaylistModeManager
++import java.io.File
++
++internal object SavedPlaylists {
++    const val EXTRA_ID = "SAVED_PLAYLIST_ID"
++    fun store(context: Context) = SavedPlaylistStore(File(context.filesDir, "saved_playlists"))
++
++    // Call inside WallpaperStorageCoordinator, before any destructive replacement.
++    // Failure aborts the apply operation, preserving the user's only copy.
++    fun preserveCurrent(context: Context, name: String? = null): SavedPlaylist? {
++        if (!PlaylistModeManager.isPlaylistMode(context)) return null
++        return store(context).save(context.filesDir, PlaylistModeManager.getMode(context),
++            context.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE)
++                .getLong("rotation_interval_minutes", 0L), name)
++    }
++
++    fun sourceRoot(context: Context, intent: Intent): File =
++        intent.getStringExtra(EXTRA_ID)?.let { store(context).directory(it) } ?: context.filesDir
++
++    fun rotation(context: Context, intent: Intent): Long? =
++        intent.getStringExtra(EXTRA_ID)?.let { store(context).read(it).rotationMinutes }
++}
+diff --git a/app/src/main/java/com/app/nosatmosphereeffect/ui/screens/MainScreen.kt b/app/src/main/java/com/app/nosatmosphereeffect/ui/screens/MainScreen.kt
+index 5d76a3f..8227ed3 100644
+--- a/app/src/main/java/com/app/nosatmosphereeffect/ui/screens/MainScreen.kt
++++ b/app/src/main/java/com/app/nosatmosphereeffect/ui/screens/MainScreen.kt
+@@ -119,6 +119,7 @@ fun MainScreen(
+     onPickMultipleImages: () -> Unit,
+     onPickThemePlaylists: () -> Unit,
+     onEditExistingPlaylist: () -> Unit,
++    onSavedPlaylists: () -> Unit,
+     onAdvancedSettings: () -> Unit,
+     onTitleTap: () -> Unit,
+     rendererStatus: RendererStatusUiModel? = null
+@@ -269,7 +270,8 @@ fun MainScreen(
+             onPickSingle = { showImageSheet = false; onPickSingleImage() },
+             onPickMultiple = { showImageSheet = false; onPickMultipleImages() },
+             onPickThemePlaylists = { showImageSheet = false; onPickThemePlaylists() },
+-            onEditExisting = { showImageSheet = false; onEditExistingPlaylist() }
++            onEditExisting = { showImageSheet = false; onEditExistingPlaylist() },
++            onSavedPlaylists = { showImageSheet = false; onSavedPlaylists() }
+         )
+     }
+ 
+@@ -856,6 +858,7 @@ fun WallpaperModeSheet(
+     onPickSingle: () -> Unit,
+     onPickMultiple: () -> Unit,
+     onPickThemePlaylists: () -> Unit,
++    onSavedPlaylists: () -> Unit,
+     onEditExisting: (() -> Unit)? = null
+ ) {
+     ModalBottomSheet(
+@@ -892,6 +895,12 @@ fun WallpaperModeSheet(
+                 icon = Icons.Rounded.Brightness6,
+                 onClick = onPickThemePlaylists
+             )
++            ModeOption(
++                title = "Saved playlists",
++                subtitle = "Open, rename, or delete your saved collections",
++                icon = Icons.Rounded.Collections,
++                onClick = onSavedPlaylists
++            )
+             if (isPlaylistMode && onEditExisting != null) {
+                 ModeOption(
+                     title = if (isThemePlaylistMode) {
+diff --git a/app/src/test/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStoreTest.kt b/app/src/test/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStoreTest.kt
+new file mode 100644
+index 0000000..78698cb
+--- /dev/null
++++ b/app/src/test/java/com/app/nosatmosphereeffect/storage/SavedPlaylistStoreTest.kt
+@@ -0,0 +1,90 @@
++package com.app.nosatmosphereeffect.storage
++
++import java.io.File
++import java.io.IOException
++import org.junit.Assert.*
++import org.junit.Rule
++import org.junit.Test
++import org.junit.rules.TemporaryFolder
++
++class SavedPlaylistStoreTest {
++    @get:Rule val temporaryFolder = TemporaryFolder()
++    private val root get() = temporaryFolder.root
++    private fun store() = SavedPlaylistStore(File(root, "saved"))
++
++    private fun collection(source: File, mode: String, image: String) {
++        SavedPlaylistStore.collectionNames(mode).forEach { name ->
++            File(source, name).apply { mkdirs() }.also { directory ->
++                File(directory, if (name.endsWith("originals")) "original_0.jpg" else "wallpaper_0.jpg")
++                    .writeText(image)
++                if (!name.endsWith("originals")) File(directory, "metadata.json").writeText("crop:$image")
++            }
++        }
++    }
++
++    @Test fun `multiple named playlists survive replacement and single image cleanup`() {
++        val active = File(root, "active")
++        collection(active, "standard", "first")
++        val first = store().save(active, "standard", 15, "Nature")
++        collection(active, "standard", "second")
++        val second = store().save(active, "standard", 30, "Space")
++        active.deleteRecursively() // Same destructive cleanup used by single image mode.
++        val reopened = store()
++        assertEquals(setOf("Nature", "Space"), reopened.list().map { it.name }.toSet())
++        assertEquals("first", File(reopened.directory(first.id), "playlist/wallpaper_0.jpg").readText())
++        assertEquals("crop:first", File(reopened.directory(first.id), "playlist/metadata.json").readText())
++        assertEquals("second", File(reopened.directory(second.id), "playlist_originals/original_0.jpg").readText())
++        assertEquals(15L, reopened.read(first.id).rotationMinutes)
++    }
++
++    @Test fun `theme snapshots retain both collections and originals`() {
++        val active = File(root, "active")
++        collection(active, "theme", "theme image")
++        val saved = store().save(active, "theme", 5, "Day and night")
++        active.deleteRecursively()
++        SavedPlaylistStore.collectionNames("theme").forEach {
++            assertTrue(File(store().directory(saved.id), it).isDirectory)
++        }
++        assertEquals("theme", store().read(saved.id).mode)
++    }
++
++    @Test fun `automatic preservation deduplicates unchanged collections and retains names`() {
++        val active = File(root, "active")
++        collection(active, "standard", "image")
++        val first = store().save(active, "standard", 0, "Favorites")
++        assertEquals(first.id, store().save(active, "standard", 0).id)
++        assertEquals("Favorites", store().list().single().name)
++        store().rename(first.id, "Renamed")
++        assertEquals("Renamed", store().read(first.id).name)
++    }
++
++    @Test fun `deleting one playlist cannot remove others or active files`() {
++        val active = File(root, "active")
++        collection(active, "standard", "first")
++        val first = store().save(active, "standard", 0)
++        collection(active, "standard", "second")
++        val second = store().save(active, "standard", 0)
++        store().delete(first.id)
++        assertEquals(second.id, store().list().single().id)
++        assertEquals("second", File(active, "playlist/wallpaper_0.jpg").readText())
++        assertThrows(IllegalArgumentException::class.java) { store().delete("../active") }
++    }
++
++    @Test fun `failed saves leave existing snapshots intact and publish no partial collection`() {
++        val active = File(root, "active")
++        collection(active, "standard", "image")
++        val saved = store().save(active, "standard", 0)
++        assertThrows(IOException::class.java) { store().save(active, "theme", 0) }
++        File(store().directory(saved.id).parentFile, ".unfinished.staged").mkdirs()
++        assertEquals(saved.id, store().list().single().id)
++    }
++
++    @Test fun `legacy playlist without originals is preserved`() {
++        val active = File(root, "active")
++        collection(active, "standard", "legacy")
++        File(active, "playlist_originals").deleteRecursively()
++        val saved = store().save(active, "standard", 0)
++        assertEquals("legacy", File(store().directory(saved.id), "playlist/wallpaper_0.jpg").readText())
++        assertTrue(File(store().directory(saved.id), "playlist_originals").isDirectory)
++    }
++}

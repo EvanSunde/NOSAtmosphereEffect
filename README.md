@@ -79,6 +79,20 @@ After selecting an effect, you will be prompted to choose your wallpaper mode:
 
 * **Edit Existing Playlist:** If you already have a standard or theme-based playlist running, this option loads your saved wallpapers (including their exact zoom and crop settings). You can remove images, add new ones, or tweak existing crops without starting over. The playlist editor also allows you to define a default crop setting for newly added images.
 
+#### Saved playlists
+
+Open **Wallpaper mode → Saved playlists** to keep multiple independent collections.
+Use **New playlist** or **New theme playlists** to create another collection. Each
+applied playlist is saved automatically with its images, originals, crop/fit data,
+and rotation interval. Use **Rename** to name your collections.
+
+Applying a single image or another playlist preserves the previous collection.
+To switch back, open a saved playlist, review it, and tap **Apply**. Cancelling the
+editor leaves the running wallpaper unchanged. Edits are saved as new snapshots;
+older snapshots remain available until you delete them. Deleting a saved copy does
+not stop the currently applied wallpaper. Snapshots use additional device storage.
+Playlists already deleted by older versions cannot be recovered.
+
 ### 3\. Application & Activation
 
 Please follow these simple steps to apply the wallpaper:

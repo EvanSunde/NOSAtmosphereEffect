@@ -84,6 +84,12 @@ class EffectSelectionActivity : ComponentActivity() {
                         onDismiss = { pendingMode = false },
                         onPickSingle = { pendingMode = false; pickSingleImage.launch("image/*") },
                         onPickMultiple = { pendingMode = false; pickMultipleImages.launch("image/*") },
+                        onSavedPlaylists = {
+                            pendingMode = false
+                            startActivity(Intent(this, SavedPlaylistsActivity::class.java).apply {
+                                putExtra("EFFECT_ID", selectedEffectId)
+                            })
+                        },
                         onPickThemePlaylists = {
                             pendingMode = false
                             launchThemePlaylistEditor()
