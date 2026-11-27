@@ -76,7 +76,33 @@ class ClockRuntime(
         if (resolved.enabled && ClockPalette.followsWallpaper(requestedColor)) {
             refreshAutoColor()
         }
+        if (resolved.enabled) prewarmGlyphs(resolved)
         return resolved
+    }
+
+    @Volatile private var prewarmedAtlas: ClockGlyphAtlas? = null
+
+    /**
+     * Builds the digit fields on the worker before the face needs them. Each
+     * one is a 15-25 ms distance transform on a mid-range phone, and built
+     * lazily on the render thread the first wake stalled ~100 ms (four or
+     * five at once) and every digit seen for the first time cost a stall at
+     * its minute. The Adaptive faces draw from strokes and need none.
+     */
+    private fun prewarmGlyphs(state: ClockOverlayState) {
+        if (closed || state.style.adaptsToSubject) return
+        val atlas = ClockGlyphAtlas.of(state.style, state.font)
+        if (atlas === prewarmedAtlas) return
+        prewarmedAtlas = atlas
+        runCatching {
+            colorWorkerStarted = true
+            colorWorker.execute {
+                for (character in PREWARM_CHARACTERS) {
+                    if (closed || prewarmedAtlas !== atlas) return@execute
+                    atlas.glyph(character)
+                }
+            }
+        }
     }
 
     /** Re-applies the cached colour to a state built elsewhere. */
@@ -134,5 +160,6 @@ class ClockRuntime(
 
     private companion object {
         const val TAG = "ClockRuntime"
+        const val PREWARM_CHARACTERS = "0123456789:"
     }
 }
