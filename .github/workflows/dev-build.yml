@@ -34,6 +34,9 @@ jobs:
           java-version: '21'
           distribution: 'jetbrains'
           cache: gradle
+          # The JetBrains JDK is looked up through the GitHub API; anonymous
+          # lookups from shared runner IPs hit the rate limit and fail the job.
+          token: ${{ github.token }}
 
       - name: Install Android NDK
         run: |
