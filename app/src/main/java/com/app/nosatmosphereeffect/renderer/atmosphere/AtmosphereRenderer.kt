@@ -151,21 +151,82 @@ class AtmosphereRenderer(
     // Face settings live on the provider rather than here, because changing
     // any of them changes the rendered bitmap rather than how the shader
     // places it.
-    var clockStyle: ClockStyle
-        get() = clockTexture.style
-        set(value) { clockTexture.style = value }
-    internal var clockFont: ClockFont
-        get() = clockTexture.font
-        set(value) { clockTexture.font = value }
-    var clockShowDate: Boolean
-        get() = clockTexture.showDate
-        set(value) { clockTexture.showDate = value }
-    var clockAnimate: Boolean
-        get() = clockTexture.animateDigits
-        set(value) {
-            clockTexture.animateDigits = value
-            clockTexture.animateEntry = value
+    //
+    // They are staged, not written through: applyState and the preview call
+    // these from the engine thread, the unlock animator and the colour
+    // worker, while the GL thread draws and uploads the face. A style change
+    // recycles the face bitmap, so writing straight into the provider could
+    // race an upload. drawClockOverlay applies the latest staged values on
+    // the GL thread before it renders.
+    private data class ClockFaceSettings(
+        val style: ClockStyle,
+        val font: ClockFont,
+        val showDate: Boolean,
+        val animate: Boolean,
+        val color: Int,
+        val weight: Float,
+        val adaptiveColors: Boolean,
+        val adaptToSubject: Boolean,
+        val hourFormat: String
+    )
+
+    private val clockFaceLock = Any()
+    private var clockFace = ClockFaceSettings(
+        style = clockTexture.style,
+        font = clockTexture.font,
+        showDate = clockTexture.showDate,
+        animate = clockTexture.animateDigits,
+        color = clockTexture.color,
+        weight = clockTexture.weight,
+        adaptiveColors = clockTexture.adaptiveColors,
+        adaptToSubject = clockTexture.adaptToSubject,
+        hourFormat = AtmosphereClockPolicy.DEFAULT_HOUR_FORMAT
+    )
+    @Volatile private var clockFaceDirty = true
+
+    private inline fun stageClockFace(change: (ClockFaceSettings) -> ClockFaceSettings) {
+        synchronized(clockFaceLock) {
+            val next = change(clockFace)
+            if (next != clockFace) {
+                clockFace = next
+                clockFaceDirty = true
+            }
         }
+    }
+
+    private fun currentClockFace(): ClockFaceSettings = synchronized(clockFaceLock) { clockFace }
+
+    /** GL thread only. */
+    private fun applyStagedClockFace() {
+        if (!clockFaceDirty) return
+        val settings = synchronized(clockFaceLock) {
+            clockFaceDirty = false
+            clockFace
+        }
+        clockTexture.style = settings.style
+        clockTexture.font = settings.font
+        clockTexture.showDate = settings.showDate
+        clockTexture.animateDigits = settings.animate
+        clockTexture.animateEntry = settings.animate
+        clockTexture.color = settings.color
+        clockTexture.weight = settings.weight
+        clockTexture.adaptiveColors = settings.adaptiveColors
+        clockTexture.adaptToSubject = settings.adaptToSubject
+        clockTexture.hourFormatOverride = AtmosphereClockPolicy.hourFormatOverride(settings.hourFormat)
+    }
+
+    var clockStyle: ClockStyle
+        get() = currentClockFace().style
+        set(value) = stageClockFace { it.copy(style = value) }
+    internal var clockFont: ClockFont
+        get() = currentClockFace().font
+        set(value) = stageClockFace { it.copy(font = value) }
+    var clockShowDate: Boolean
+        get() = currentClockFace().showDate
+        set(value) = stageClockFace { it.copy(showDate = value) }
+    var clockAnimate: Boolean
+        get() = currentClockFace().animate
+        set(value) = stageClockFace { it.copy(animate = value) }
 
     /**
      * Which side of the transition the clock is allowed on, already resolved
@@ -183,23 +244,20 @@ class AtmosphereRenderer(
     @Volatile var clockLockedProgress: Float = 0f
     @Volatile var clockUnlockedProgress: Float = 1f
     var clockColor: Int
-        get() = clockTexture.color
-        set(value) { clockTexture.color = value }
+        get() = currentClockFace().color
+        set(value) = stageClockFace { it.copy(color = value) }
     var clockWeight: Float
-        get() = clockTexture.weight
-        set(value) { clockTexture.weight = value }
+        get() = currentClockFace().weight
+        set(value) = stageClockFace { it.copy(weight = value) }
     var clockAdaptiveColors: Boolean
-        get() = clockTexture.adaptiveColors
-        set(value) { clockTexture.adaptiveColors = value }
+        get() = currentClockFace().adaptiveColors
+        set(value) = stageClockFace { it.copy(adaptiveColors = value) }
     var clockAdaptToSubject: Boolean
-        get() = clockTexture.adaptToSubject
-        set(value) { clockTexture.adaptToSubject = value }
-    var clockHourFormat: String = AtmosphereClockPolicy.DEFAULT_HOUR_FORMAT
-        set(value) {
-            field = AtmosphereClockPolicy.sanitizeHourFormat(value)
-            clockTexture.hourFormatOverride =
-                AtmosphereClockPolicy.hourFormatOverride(field)
-        }
+        get() = currentClockFace().adaptToSubject
+        set(value) = stageClockFace { it.copy(adaptToSubject = value) }
+    var clockHourFormat: String
+        get() = currentClockFace().hourFormat
+        set(value) = stageClockFace { it.copy(hourFormat = AtmosphereClockPolicy.sanitizeHourFormat(value)) }
 
     private var programId: Int = 0
     private var blurProgramId: Int = 0
@@ -783,6 +841,7 @@ class AtmosphereRenderer(
      * previous frame's geometry behind in the program.
      */
     private fun drawClockOverlay() {
+        applyStagedClockFace()
         if (pendingClockFormatRefresh) {
             pendingClockFormatRefresh = false
             clockTexture.refreshClockFormatPreference()

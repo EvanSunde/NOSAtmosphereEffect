@@ -76,6 +76,10 @@ internal class VulkanAtmosphereHost(
      */
     @Volatile private var subjectMaskUploaded = false
 
+    /** Latest clock settings from [updateState], applied on the render worker. */
+    private val pendingClockConfiguration =
+        java.util.concurrent.atomic.AtomicReference<AtmosphereRenderState?>(null)
+
     init {
         subjectMasks.configure(initialState.sanitized().needsSubjectMask())
         applyClockConfiguration(initialState.sanitized())
@@ -118,7 +122,11 @@ internal class VulkanAtmosphereHost(
         // can call for a subject mask, independently of the other.
         val isolationEnabled = safe.needsSubjectMask()
         val isolationChanged = subjectMasks.configure(isolationEnabled)
-        applyClockConfiguration(safe)
+        // Staged, not applied: this runs on whichever thread called
+        // applyState (every progress tick of the unlock animation), while the
+        // render worker draws and uploads the face. A style change recycles
+        // the face bitmap, so applying it here could race an upload.
+        pendingClockConfiguration.set(safe)
         // Carried-over dynamic fields MUST be read from this lambda's own
         // argument, not from the `current` snapshot above.
         //
@@ -296,6 +304,7 @@ internal class VulkanAtmosphereHost(
      * to a decorative overlay failing to upload.
      */
     private fun uploadClockFrame(handle: Long) {
+        pendingClockConfiguration.getAndSet(null)?.let(::applyClockConfiguration)
         // Held until the clock would actually be on screen — see the same
         // guard in AtmosphereRenderer.drawClockOverlay.
         if (pendingClockEntry && currentEffectState().effectiveClockOpacity() > 0f) {
