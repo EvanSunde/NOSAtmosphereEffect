@@ -367,10 +367,8 @@ vec3 compositeClock(vec3 color, vec2 screenCoord) {
 vec3 applyClockDepth(vec3 color, vec3 subjectColor, float subjectMask) {
     if (params.clockMeta.y <= 0.5 || params.clockMeta.z <= 0.5) return color;
     float coverage = smoothstep(0.30, 0.72, subjectMask);
-    // The subject hides the clock completely, at any opacity: the clock's own
-    // opacity was already applied when it was drawn, so restoring the frame
-    // only part way left a muted ghost of the digits on the subject.
-    return mix(color, subjectColor, coverage);
+    // Leave a little of the clock visible when the subject covers it.
+    return mix(color, subjectColor, coverage * 0.74);
 }
 
 // Raw subject coverage for the clock's depth effect.

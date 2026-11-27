@@ -46,8 +46,7 @@ object ClockPreferences {
                 requested = preferences.readBoolean(
                     AtmosphereClockPolicy.ENABLED_KEY,
                     false
-                ),
-                singleImageMode = singleImageMode
+                )
             ),
             // Depth is stored globally but only composited by effects whose
             // display pass has a mask, so it is switched off here for the
@@ -61,9 +60,12 @@ object ClockPreferences {
                 AtmosphereClockPolicy.DEPTH_KEY,
                 AtmosphereClockPolicy.DEFAULT_DEPTH
             ),
+            autoClockPlacement = preferences.readBoolean(AtmosphereClockPolicy.AUTO_CLOCK_PLACEMENT_KEY, true),
+            autoDatePlacement = preferences.readBoolean(AtmosphereClockPolicy.AUTO_DATE_PLACEMENT_KEY, true),
+            depthLayers = ClockDepthLayers.fromId(preferences.readString(AtmosphereClockPolicy.DEPTH_LAYERS_KEY, "")),
             styleId = preferences.readString(
                 AtmosphereClockPolicy.STYLE_KEY,
-                ClockStyle.DEFAULT.id
+                if (singleImageMode) ClockStyle.DEFAULT.id else ClockStyle.ADAPTIVE.id
             ),
             fontId = preferences.readString(
                 AtmosphereClockPolicy.FONT_KEY,

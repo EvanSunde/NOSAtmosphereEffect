@@ -213,6 +213,7 @@ internal class EffectBackends<S : Any, GL : EffectOpenGlRenderer, VK : EffectVul
     }
 
     override fun queuePlaylistTransition(bitmap: Bitmap) {
+        clockRuntime.invalidateWallpaperColor()
         val gl: GL?
         val vk: VK?
         val isClosed: Boolean

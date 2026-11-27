@@ -41,6 +41,9 @@ data class ClockOverlayState(
      * that composite depth: every effect can fit the face.
      */
     val adaptToSubject: Boolean = AtmosphereClockPolicy.DEFAULT_DEPTH,
+    val autoClockPlacement: Boolean = true,
+    val autoDatePlacement: Boolean = true,
+    val depthLayers: ClockDepthLayers = ClockDepthLayers.FRONT,
     val styleId: String = ClockStyle.DEFAULT.id,
     val fontId: String = ClockFont.DEFAULT.id,
     val showDate: Boolean = AtmosphereClockPolicy.DEFAULT_DATE,
@@ -303,7 +306,8 @@ data class ClockOverlayState(
 
     /** True when anything on screen needs a subject mask for the clock. */
     fun needsSubjectMask(): Boolean =
-        enabled && (depthEnabled || (style.adaptsToSubject && adaptToSubject))
+        enabled && (depthEnabled || (style.adaptsToSubject && (adaptToSubject || autoClockPlacement || (showDate && autoDatePlacement) ||
+            depthLayers != ClockDepthLayers.FRONT)))
 
     companion object {
         /** See [glassMeta]. Far above every treatment's own value. */

@@ -271,7 +271,7 @@
     <string name="glass_right_to_left">Right to left</string>
     <string name="glass_fade_in">Fade in</string>
     <string name="common_background_only">Background only</string>
-    <string name="glass_forced_background">Always on while the clock\'s depth effect or Adapt to subject is on, so the glass never covers the subject in front of the clock.</string>
+    <string name="glass_forced_background">Always on while the clock\'s depth effect or Adapt to wallpaper is on, so the glass never covers the subject in front of the clock.</string>
     <string name="glass_inactive">Puts glass lines across the whole wallpaper.</string>
     <string name="glass_active">Keeps the subject sharp and turns only the background to glass.</string>
     <string name="common_waiting_model">Your wallpaper stays as it is until the subject model is ready.</string>
@@ -282,10 +282,10 @@
     <string name="clock_show_off_hint">Draws a clock right into your wallpaper.</string>
     <string name="clock_show_on">Show on</string>
     <string name="common_both">Both</string>
-    <string name="clock_adapt">Adapt to subject</string>
+    <string name="clock_adapt">Adapt to wallpaper</string>
     <string name="clock_depth">Depth effect</string>
-    <string name="clock_adapt_on">The digits stretch down to just above the subject and stay in front of them.</string>
-    <string name="clock_adapt_off">Off, so the digits run full length and ignore the subject.</string>
+    <string name="clock_adapt_on">The digits stretch, bend, and change width with the subject and strong lines in the photo.</string>
+    <string name="clock_adapt_off">Off, so the digits keep a straight, full length shape.</string>
     <string name="clock_depth_hint">Puts the subject in front of the clock, so it looks like the clock is behind them. Works best with a clear subject.</string>
     <string name="clock_choose_style">Choose style, position &amp; size</string>
     <string name="halftone_group" translatable="false">Halftone</string>
@@ -335,6 +335,8 @@
     <string name="display_scrolling">Wallpaper scrolling</string>
     <string name="display_playlist_group">Playlist</string>
     <string name="display_rotation">Rotation mode</string>
+    <string name="display_double_tap_change">Double tap to change image</string>
+    <string name="display_double_tap_change_hint">Double tap the wallpaper to show another playlist image.</string>
     <string name="rotation_every_lock">Every lock (instant)</string>
     <string name="settings_saved">Settings saved</string>
     <plurals name="rotation_minutes">
@@ -354,9 +356,9 @@
     <string name="clock_style_translucent_stacked">Translucent Stacked</string>
     <string name="clock_style_translucent_stacked_description">One piece of glass, hours above minutes</string>
     <string name="clock_style_adaptive">Adaptive</string>
-    <string name="clock_style_adaptive_description">Digits stretch around the subject</string>
+    <string name="clock_style_adaptive_description">Digits stretch and bend with the photo</string>
     <string name="clock_style_adaptive_stacked">Adaptive Stacked</string>
-    <string name="clock_style_adaptive_stacked_description">Hours over minutes, stretching around the subject</string>
+    <string name="clock_style_adaptive_stacked_description">Hours over minutes, shaped by the photo</string>
     <string name="clock_style_normal">Normal</string>
     <string name="clock_style_normal_description">Solid digits in one row, in any font</string>
     <string name="clock_style_normal_stacked">Normal Stacked</string>
@@ -412,6 +414,17 @@
     <string name="common_cancel">Cancel</string>
     <string name="clock_panel_style">Style</string>
     <string name="clock_panel_colour">Colour</string>
+    <string name="clock_auto_position">Auto adjust clock</string>
+    <string name="clock_auto_position_hint">Choose a position and size for each wallpaper.</string>
+    <string name="clock_auto_date">Auto adjust date</string>
+    <string name="clock_auto_date_hint">Keep the date near the clock and inside the screen.</string>
+    <string name="clock_depth_layers">Hour and minute depth</string>
+    <string name="clock_depth_front">Both in front</string>
+    <string name="clock_depth_auto">Automatic split</string>
+    <string name="clock_depth_hours_behind">Hours behind, minutes in front</string>
+    <string name="clock_depth_minutes_behind">Minutes behind, hours in front</string>
+    <string name="clock_depth_both_behind">Both behind</string>
+    <string name="clock_depth_layers_hint">Uses the subject model. A digit comes forward if too much of it would be hidden.</string>
     <string name="clock_panel_adjust">Adjust</string>
     <string name="clock_panel_more">More</string>
     <string name="clock_colour_adaptive">Adaptive</string>

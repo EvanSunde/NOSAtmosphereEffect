@@ -43,7 +43,8 @@ object PlaylistModeManager {
     fun isPlaylistMode(context: Context): Boolean {
         return when (getMode(context)) {
             MODE_THEME -> hasImages(lightPlaylistDir(context)) && hasImages(darkPlaylistDir(context))
-            MODE_STANDARD -> hasImages(standardPlaylistDir(context))
+            MODE_STANDARD -> hasImages(standardPlaylistDir(context)) ||
+                ActiveFolderWatch.read(context).let { it.direct && !it.isEmpty }
             else -> false
         }
     }

@@ -63,6 +63,10 @@ internal class AdaptiveClockFace {
      * subject". Off, the subject is ignored and every digit runs full length.
      */
     var adaptToSubject: Boolean = true
+    var depthLayers = ClockDepthLayers.FRONT
+    private var depthGrid: ClockDepthGrid? = null
+    private var hoursBehind = false
+    private var minutesBehind = false
 
     /**
      * Hours over minutes, in two columns and without a colon. Each column is
@@ -115,6 +119,9 @@ internal class AdaptiveClockFace {
     private val motionStart = LongArray(AdaptiveClockGlyphs.SLOT_COUNT)
     private val targets = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT) { AdaptiveClockGlyphs.MIN_HEIGHT }
 
+    private val contours = Array(AdaptiveClockGlyphs.SLOT_COUNT) { ClockContour.NEUTRAL }
+    private val previousContours = contours.copyOf()
+    private var contourStart = NO_ENTRY
     private var fitKey: FitKey? = null
     private var pendingEntryUptimeMs: Long = NO_ENTRY
     /** When the whole clock's glide into place began, or [NO_ENTRY]. */
@@ -161,7 +168,11 @@ internal class AdaptiveClockFace {
         if (key != fitKey) {
             val firstFit = fitKey == null
             fitKey = key
+            for (lane in 0 until laneCount) previousContours[lane] = contourAt(lane, uptimeMs)
             fit(box, screenAspect)
+            contourStart = if (!firstFit && animate &&
+                (0 until laneCount).any { previousContours[it] != contours[it] }
+            ) uptimeMs else NO_ENTRY
             for (slot in 0 until laneCount) {
                 if (firstFit || !animate) {
                     snap(slot, targets[slot])
@@ -191,6 +202,7 @@ internal class AdaptiveClockFace {
             }
         }
         if (!animate) {
+            contourStart = NO_ENTRY
             for (slot in 0 until laneCount) snap(slot, targets[slot])
             glideStartUptimeMs = NO_ENTRY
             colorStartUptimeMs = NO_ENTRY
@@ -282,7 +294,9 @@ internal class AdaptiveClockFace {
         time: List<String>,
         outgoing: List<String>?,
         change: (slot: Int) -> Float?,
-        uptimeMs: Long
+        uptimeMs: Long,
+        glideUnitsX: Float = 0f,
+        glideUnitsY: Float = 0f
     ) {
         val stroke = AdaptiveClockGlyphs.stroke(weight)
         val colorAt = colorProgress(uptimeMs)
@@ -292,24 +306,33 @@ internal class AdaptiveClockFace {
                 val left = originX + AdaptiveClockGlyphs.slotLeft(slot) * unitPx
                 paintSlot(
                     pixels, stride, rows, row.getOrNull(slot), outgoing?.firstOrNull()?.getOrNull(slot),
-                    change(slot), left, originY, 0f, unitPx, heightAt(slot, uptimeMs), stroke, colorAt
+                    change(slot), left, originY, 0f, unitPx, heightAt(slot, uptimeMs), stroke, colorAt,
+                    contourAt(slot, uptimeMs), heightAt(slot, uptimeMs),
+                    if (slot < 2 && hoursBehind || slot > 2 && minutesBehind) depthGrid else null,
+                    AdaptiveClockGlyphs.slotLeft(slot) + glideUnitsX, glideUnitsY
                 )
             }
             return
         }
         for (column in 0 until 2) {
-            val (upper, lower) = AdaptiveClockGlyphs.stackSplit(heightAt(column, uptimeMs))
+            val length = heightAt(column, uptimeMs)
+            val (upper, lower) = AdaptiveClockGlyphs.stackSplit(length)
+            val contour = contourAt(column, uptimeMs)
             val left = originX + AdaptiveClockGlyphs.laneLeft(true, column) * unitPx
             val lowerTop = upper + AdaptiveClockGlyphs.STACK_GAP
             paintSlot(
                 pixels, stride, rows, time.getOrNull(0)?.getOrNull(column),
                 outgoing?.getOrNull(0)?.getOrNull(column), change(column),
-                left, originY, 0f, unitPx, upper, stroke, colorAt
+                left, originY, 0f, unitPx, upper, stroke, colorAt, contour, length,
+                depthGrid.takeIf { hoursBehind }, AdaptiveClockGlyphs.laneLeft(true, column) + glideUnitsX,
+                glideUnitsY
             )
             paintSlot(
                 pixels, stride, rows, time.getOrNull(1)?.getOrNull(column),
                 outgoing?.getOrNull(1)?.getOrNull(column), change(2 + column),
-                left, originY + lowerTop * unitPx, lowerTop, unitPx, lower, stroke, colorAt
+                left, originY + lowerTop * unitPx, lowerTop, unitPx, lower, stroke, colorAt, contour, length,
+                depthGrid.takeIf { minutesBehind }, AdaptiveClockGlyphs.laneLeft(true, column) + glideUnitsX,
+                glideUnitsY
             )
         }
     }
@@ -329,7 +352,12 @@ internal class AdaptiveClockFace {
         unitPx: Float,
         height: Float,
         stroke: Float,
-        colorAt: Float
+        colorAt: Float,
+        contour: ClockContour,
+        laneLength: Float,
+        mask: ClockDepthGrid?,
+        maskX: Float,
+        maskY: Float
     ) {
         character ?: return
         if (character == ':' && !showColon) return
@@ -341,12 +369,12 @@ internal class AdaptiveClockFace {
             val leaving = (eased / MORPH_OUT).coerceIn(0f, 1f)
             val arriving = 1f - ((eased - MORPH_IN_START) / (1f - MORPH_IN_START)).coerceIn(0f, 1f)
             paintGlyph(pixels, stride, rows, old, left, top, depth, unitPx, height, stroke,
-                erosion = leaving, colorAt = colorAt)
+                erosion = leaving, colorAt = colorAt, contour = contour, laneLength = laneLength, mask = mask, maskX = maskX, maskY = maskY)
             paintGlyph(pixels, stride, rows, character, left, top, depth, unitPx, height, stroke,
-                erosion = arriving, colorAt = colorAt)
+                erosion = arriving, colorAt = colorAt, contour = contour, laneLength = laneLength, mask = mask, maskX = maskX, maskY = maskY)
         } else {
             paintGlyph(pixels, stride, rows, character, left, top, depth, unitPx, height, stroke,
-                erosion = 0f, colorAt = colorAt)
+                erosion = 0f, colorAt = colorAt, contour = contour, laneLength = laneLength, mask = mask, maskX = maskX, maskY = maskY)
         }
     }
 
@@ -374,7 +402,15 @@ internal class AdaptiveClockFace {
         return from + (to - from) * motionCurve(elapsed)
     }
 
+    private fun contourAt(lane: Int, uptimeMs: Long): ClockContour {
+        if (contourStart == NO_ENTRY) return contours[lane]
+        val progress = (uptimeMs - contourStart).toFloat() / CONTOUR_MS
+        return if (progress >= 1f) contours[lane]
+        else previousContours[lane].mix(contours[lane], smooth(progress))
+    }
+
     private fun settled(uptimeMs: Long): Boolean {
+        if (contourStart != NO_ENTRY && uptimeMs - contourStart < CONTOUR_MS) return false
         if (glideStartUptimeMs != NO_ENTRY && uptimeMs - glideStartUptimeMs < GLIDE_MS) {
             return false
         }
@@ -409,7 +445,8 @@ internal class AdaptiveClockFace {
         window = quantize(scrollWindowX),
         centerCrop = centerCropScene,
         stacked = stacked,
-        adapt = adaptToSubject
+        adapt = adaptToSubject,
+        layers = depthLayers
     )
 
     private fun viewport(scene: ClockScene, screenAspect: Float): ClockSceneViewport =
@@ -434,7 +471,9 @@ internal class AdaptiveClockFace {
     private fun fit(box: ClockBoxRect, screenAspect: Float) {
         val scene = sceneSource.scene
         val shortest = AdaptiveClockGlyphs.laneMin(stacked)
+        updateDepth(box, scene, screenAspect)
         if (!adaptToSubject) {
+            contours.fill(ClockContour.NEUTRAL)
             // Adapting is off: as if the photo had no subject at all.
             for (lane in 0 until laneCount) {
                 targets[lane] = AdaptiveClockFit.digitHeight(
@@ -449,22 +488,104 @@ internal class AdaptiveClockFace {
             }
             return
         }
-        if (scene == null || !scene.subjectKnown) {
+        if (scene == null) {
             targets.fill(shortest)
+            contours.fill(ClockContour.NEUTRAL)
             return
         }
         val view = viewport(scene, screenAspect)
+        val boxWidth = AdaptiveClockGlyphs.boxWidth(stacked)
+        val boxHeight = AdaptiveClockGlyphs.boxHeight(stacked)
+        val unitX = box.width / boxWidth
+        val unitY = box.height / boxHeight
         for (lane in 0 until laneCount) {
-            targets[lane] = AdaptiveClockFit.digitHeight(
-                slotLeft = AdaptiveClockGlyphs.laneLeft(stacked, lane),
-                slotWidth = AdaptiveClockGlyphs.laneWidth(stacked, lane),
-                box = box,
-                boxWidthUnits = AdaptiveClockGlyphs.boxWidth(stacked),
-                boxHeightUnits = AdaptiveClockGlyphs.boxHeight(stacked),
-                minLength = shortest,
-                subjectAt = { x, y -> scene.subjectAt(view.u(x), view.v(y)) }
+            val left = AdaptiveClockGlyphs.laneLeft(stacked, lane)
+            val width = AdaptiveClockGlyphs.laneWidth(stacked, lane)
+            fun fitLength(warp: ClockContour): Float =
+                if (!scene.subjectKnown) shortest else AdaptiveClockFit.digitHeight(
+                    slotLeft = left, slotWidth = width, box = box,
+                    boxWidthUnits = boxWidth, boxHeightUnits = boxHeight, minLength = shortest,
+                    shape = { localX, y ->
+                        val shift = warp.shift(y / targets[lane].coerceAtLeast(shortest))
+                        width / 2f + (localX - width / 2f) * warp.rowWidth(shift, width) + shift
+                    },
+                    subjectAt = { x, y -> scene.subjectAt(view.u(x), view.v(y)) }
+                )
+            targets[lane] = fitLength(ClockContour.NEUTRAL)
+            contours[lane] = ClockContour.fit(
+                center = left + width / 2f, laneWidth = width, length = targets[lane],
+                subjectAt = { x, y -> scene.subjectAt(view.u(box.left + x * unitX), view.v(box.top + y * unitY)) },
+                lightAt = if (scene.hasLight) ({ x, y ->
+                    scene.lightAt(view.u(box.left + x * unitX), view.v(box.top + y * unitY))
+                }) else null
+            )
+            // Measure again along the bent lane so its new ink also clears the silhouette.
+            targets[lane] = fitLength(contours[lane]).coerceAtMost(targets[lane])
+            val hasBehind = if (stacked) hoursBehind || minutesBehind
+                else if (lane < 2) hoursBehind else lane > 2 && minutesBehind
+            if (hasBehind) targets[lane] += (boxHeight - targets[lane]) * 0.62f
+        }
+    }
+
+    private fun updateDepth(box: ClockBoxRect, scene: ClockScene?, screenAspect: Float) {
+        hoursBehind = false
+        minutesBehind = false
+        depthGrid = null
+        if (depthLayers == ClockDepthLayers.FRONT || scene?.subjectKnown != true) return
+        val view = viewport(scene, screenAspect)
+        val hours: ClockBoxRect
+        val minutes: ClockBoxRect
+        if (stacked) {
+            val middle = (box.top + box.bottom) / 2f
+            hours = box.copy(bottom = middle)
+            minutes = box.copy(top = middle)
+        } else {
+            val middle = (box.left + box.right) / 2f
+            hours = box.copy(right = middle)
+            minutes = box.copy(left = middle)
+        }
+        val hourCoverage = AutoClockPlacement.coverage(hours, scene, view)
+        val minuteCoverage = AutoClockPlacement.coverage(minutes, scene, view)
+        hoursBehind = depthLayers.hidesHours(hourCoverage, minuteCoverage)
+        minutesBehind = depthLayers.hidesMinutes(hourCoverage, minuteCoverage)
+        if (hoursBehind || minutesBehind) {
+            depthGrid = ClockDepthGrid.build(
+                box, AdaptiveClockGlyphs.boxWidth(stacked), AdaptiveClockGlyphs.boxHeight(stacked), scene, view
             )
         }
+    }
+
+    /**
+     * Test the actual digit strokes rather than the empty spaces in their box.
+     * If too little ink survives, keep that digit in front.
+     */
+    private fun readableMask(
+        grid: ClockDepthGrid,
+        skeleton: AdaptiveClockGlyphs.Skeleton,
+        contour: ClockContour,
+        center: Float,
+        depth: Float,
+        laneLength: Float,
+        maskX: Float,
+        maskY: Float,
+        halfStroke: Float
+    ): Boolean {
+        var ink = 0
+        var visible = 0
+        for (row in 0 until 13) {
+            val y = skeleton.minY + (row + 0.5f) / 13f * (skeleton.maxY - skeleton.minY)
+            val offset = contour.shift((depth + y) / laneLength)
+            val width = contour.rowWidth(offset, center * 2f)
+            val maskRow = grid.row(depth + y + maskY)
+            for (column in 0 until 9) {
+                val x = skeleton.minX + (column + 0.5f) / 9f * (skeleton.maxX - skeleton.minX)
+                if (skeleton.distance(x, y, halfStroke) >= halfStroke) continue
+                ink++
+                val screenX = maskX + center + (x - center) * width + offset
+                if (grid.at(screenX, maskRow) < 132) visible++
+            }
+        }
+        return ink > 0 && visible * 100 >= ink * ClockDepthLayers.MIN_VISIBLE_PERCENT
     }
 
     // ---------------------------------------------------------------- paint
@@ -487,15 +608,29 @@ internal class AdaptiveClockFace {
         height: Float,
         stroke: Float,
         erosion: Float,
-        colorAt: Float
+        colorAt: Float,
+        contour: ClockContour,
+        laneLength: Float,
+        mask: ClockDepthGrid?,
+        maskX: Float,
+        maskY: Float
     ) {
         if (erosion >= 1f) return
-        val skeleton = AdaptiveClockGlyphs.skeleton(character, height, stroke) ?: return
+        val styledStroke = (stroke * contour.weight).coerceAtMost(AdaptiveClockGlyphs.BOLD_STROKE)
+        val skeleton = AdaptiveClockGlyphs.skeleton(character, height, styledStroke) ?: return
         val spread = SPREAD_UNITS
-        val half = stroke / 2f
+        val half = styledStroke / 2f
         val reach = half + spread
-        val x0 = max(0, (cellLeft + (skeleton.minX - reach) * unitPx).toInt())
-        val x1 = min(stride - 1, (cellLeft + (skeleton.maxX + reach) * unitPx).toInt() + 1)
+        val warped = contour != ClockContour.NEUTRAL
+        val laneWidth = if (character == ':') AdaptiveClockGlyphs.COLON_WIDTH else AdaptiveClockGlyphs.DIGIT_WIDTH
+        val center = laneWidth / 2f
+        val activeMask = mask?.takeIf {
+            readableMask(it, skeleton, contour, center, depth, laneLength, maskX, maskY, half)
+        }
+        val left = if (warped) min(0f, skeleton.minX - reach) - ClockContour.MAX_OVERHANG else skeleton.minX - reach
+        val right = if (warped) max(laneWidth, skeleton.maxX + reach) + ClockContour.MAX_OVERHANG else skeleton.maxX + reach
+        val x0 = max(0, (cellLeft + left * unitPx).toInt())
+        val x1 = min(stride - 1, (cellLeft + right * unitPx).toInt() + 1)
         val y0 = max(0, (cellTop + (skeleton.minY - reach) * unitPx).toInt())
         val y1 = min(rows - 1, (cellTop + (skeleton.maxY + reach) * unitPx).toInt() + 1)
         if (x0 > x1 || y0 > y1) return
@@ -525,14 +660,27 @@ internal class AdaptiveClockFace {
             val uy = (py + 0.5f - cellTop) * inverseUnit
             val base = py * stride
             val rgb = rowColors[py - y0]
+            // Inverse-map the row before evaluating the original stroke.
+            // Computing the warp once per row keeps the inner loop unchanged.
+            val shift = if (warped) contour.shift((depth + uy) / laneLength) else 0f
+            val width = if (warped) contour.rowWidth(shift, laneWidth) else 1f
+            val dx = inverseUnit / width
+            val localStartX = (x0 + 0.5f - cellLeft) * inverseUnit
+            val startX = center + (localStartX - center - shift) / width
+            val maskRow = activeMask?.row(depth + uy + maskY) ?: 0
             for (px in x0..x1) {
-                val ux = (px + 0.5f - cellLeft) * inverseUnit
+                val ux = startX + (px - x0) * dx
                 val distance = skeleton.distance(ux, uy, reach)
                 if (distance >= reach) continue
                 val signed = distance - thickness + lift
                 if (signed >= spread) continue
                 val field = (0.5f - signed * inverseSpread).coerceIn(0f, 1f)
-                val alpha = (field * 255f).roundToInt()
+                val visibility = if (activeMask != null) {
+                    val coverage = activeMask.at(maskX + localStartX + (px - x0) * inverseUnit, maskRow)
+                    if (coverage >= 184) continue
+                    1f - ((coverage - 76) / 108f).coerceAtLeast(0f)
+                } else 1f
+                val alpha = (field * visibility * 255f).roundToInt()
                 if (alpha <= 0) continue
                 if (alpha <= pixels[base + px] ushr 24) continue
                 pixels[base + px] = (alpha shl 24) or rgb
@@ -565,7 +713,8 @@ internal class AdaptiveClockFace {
         val window: Int,
         val centerCrop: Boolean,
         val stacked: Boolean,
-        val adapt: Boolean
+        val adapt: Boolean,
+        val layers: ClockDepthLayers
     )
 
     private fun quantize(value: Float): Int = (value * 512f).roundToInt()
@@ -578,6 +727,7 @@ internal class AdaptiveClockFace {
     companion object {
         /** The distance field's reach past the ink, in digit widths. */
         const val SPREAD_UNITS = 0.08f
+        private const val CONTOUR_MS = 420L
 
         /**
          * How far past the box the overshoot can carry a digit: [OVERSHOOT] of
@@ -643,7 +793,7 @@ internal class AdaptiveClockFace {
         private const val MORPH_IN_START = 0.3f
 
         private const val NO_ENTRY = Long.MIN_VALUE
-        private const val SCROLL_STEPS = 96f
+        private const val SCROLL_STEPS = 24f
         private const val SHADE_STEPS = 96
 
         /**
@@ -718,6 +868,7 @@ internal object AdaptiveClockFit {
         boxWidthUnits: Float = AdaptiveClockGlyphs.ROW_WIDTH,
         boxHeightUnits: Float = AdaptiveClockGlyphs.MAX_HEIGHT,
         minLength: Float = AdaptiveClockGlyphs.MIN_HEIGHT,
+        shape: (localX: Float, unitY: Float) -> Float = { x, _ -> x },
         subjectAt: (screenX: Float, screenY: Float) -> Float
     ): Float {
         val maxHeight = boxHeightUnits
@@ -725,10 +876,11 @@ internal object AdaptiveClockFit {
         for (column in 0 until COLUMNS) {
             // Inset from the cell's edges: the ink's own rounded corners do
             // not come that close to a neighbour's subject.
-            val unitX = slotLeft + slotWidth * (0.08f + 0.84f * column / (COLUMNS - 1f))
-            val screenX = box.left + unitX / boxWidthUnits * box.width
+            val localX = slotWidth * (0.08f + 0.84f * column / (COLUMNS - 1f))
             var unitY = 0f
             while (unitY < reach) {
+                val unitX = slotLeft + shape(localX, unitY)
+                val screenX = box.left + unitX / boxWidthUnits * box.width
                 val screenY = box.top + unitY / maxHeight * box.height
                 if (subjectAt(screenX, screenY) >= SUBJECT_THRESHOLD) {
                     reach = unitY

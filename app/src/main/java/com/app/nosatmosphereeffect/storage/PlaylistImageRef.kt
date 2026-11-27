@@ -79,7 +79,13 @@ internal object PlaylistImageRef {
      * that show the whole picture.
      */
     @Throws(IOException::class, SecurityException::class)
-    fun materialize(context: Context, ref: Ref, wallpaper: File, source: File?) {
+    fun materialize(
+        context: Context,
+        ref: Ref,
+        wallpaper: File,
+        source: File?,
+        quality: Int = STAGED_JPEG_QUALITY
+    ) {
         val decoded = BitmapDecoder.decodeUri(context, ref.uri, ref.width, ref.height)
         val fitted = WallpaperFitHelper.fitBitmap(
             decoded,
@@ -89,7 +95,7 @@ internal object PlaylistImageRef {
             WallpaperFitHelper.getDefaultFillMode(context)
         )
         try {
-            BitmapStore.writeJpegAtomically(fitted, wallpaper, quality = STAGED_JPEG_QUALITY)
+            BitmapStore.writeJpegAtomically(fitted, wallpaper, quality = quality)
         } finally {
             fitted.recycle()
         }

@@ -108,6 +108,24 @@ android {
                 debugSymbolLevel = "FULL"
             }
         }
+
+        create("optimized") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".optimized"
+            signingConfig = signingConfigs.getByName("debug")
+            ndk {
+                debugSymbolLevel = "NONE"
+            }
+        }
+    }
+}
+
+// Keep the optimized package installable over its preceding debug-signed build.
+androidComponents {
+    onVariants(selector().withBuildType("optimized")) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(output.versionCode.get() + 4)
+        }
     }
 }
 

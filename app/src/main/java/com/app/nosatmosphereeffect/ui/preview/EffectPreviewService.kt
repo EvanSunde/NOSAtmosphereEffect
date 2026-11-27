@@ -386,8 +386,7 @@ class EffectPreviewService(
                         prefs,
                         AtmosphereClockPolicy.ENABLED_KEY,
                         false
-                    ),
-                    singleImageMode = !PlaylistModeManager.isPlaylistMode(appContext)
+                    )
                 )
                 val clockPlacement = ClockPreferences.readPlacement(prefs)
                 EffectPreviewRenderState.Atmosphere(
@@ -413,6 +412,11 @@ class EffectPreviewService(
                             prefs,
                             AtmosphereClockPolicy.DEPTH_KEY,
                             AtmosphereClockPolicy.DEFAULT_DEPTH
+                        ),
+                        clockAutoPlacement = previewBoolean(prefs, AtmosphereClockPolicy.AUTO_CLOCK_PLACEMENT_KEY, true),
+                        clockAutoDatePlacement = previewBoolean(prefs, AtmosphereClockPolicy.AUTO_DATE_PLACEMENT_KEY, true),
+                        clockDepthLayers = com.app.nosatmosphereeffect.clock.ClockDepthLayers.fromId(
+                            previewString(prefs, AtmosphereClockPolicy.DEPTH_LAYERS_KEY, "")
                         ),
                         clockStyleId = previewString(
                             prefs,

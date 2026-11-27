@@ -442,6 +442,126 @@ class ClockFaceRenderer(private val context: Context) {
     val sceneSource: ClockSceneSource
         get() = adaptiveFace.sceneSource
 
+    var autoClockPlacement = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateDateLayout()
+            }
+        }
+    var autoDatePlacement = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidateDateLayout()
+            }
+        }
+    var depthLayers = ClockDepthLayers.FRONT
+        set(value) {
+            if (field != value) {
+                field = value
+                adaptiveFace.depthLayers = value
+                invalidate()
+            }
+        }
+
+    private data class PlacementKey(
+        val preferred: ClockPlacement,
+        val revision: Int,
+        val scroll: Int,
+        val window: Int,
+        val screenAspect: Float,
+        val contentAspect: Float,
+        val centerCrop: Boolean,
+        val adaptive: Boolean,
+        val stacked: Boolean,
+        val automatic: Boolean,
+        val reserveDate: Boolean
+    )
+    private var placementKey: PlacementKey? = null
+    private var placementResult = AtmosphereClockPolicy.DEFAULT_PLACEMENT
+    private data class DateKey(val clock: PlacementKey?, val preferred: ClockPlacement, val aspect: Float,
+        val clockAspect: Float, val automatic: Boolean)
+    private var dateKey: DateKey? = null
+    private var dateResult = AtmosphereClockPolicy.DEFAULT_DATE_PLACEMENT
+
+    private fun sceneViewport(scene: ClockScene?): ClockSceneViewport =
+        if (centerCropScene) {
+            ClockSceneViewport.forCenterCrop(screenAspect, scene?.sourceAspect ?: 0f)
+        } else if (scrollWindowX > 0f) {
+            ClockSceneViewport.forWindow(scrollOffsetX, scrollWindowX)
+        } else {
+            ClockSceneViewport.forScroll(scrollOffsetX, screenAspect, scene?.sourceAspect ?: 0f)
+        }
+
+    private val currentContentAspect: Float
+        get() = if (style.adaptsToSubject) {
+            AdaptiveClockGlyphs.boxWidth(style.stacked) / AdaptiveClockGlyphs.boxHeight(style.stacked)
+        } else layout?.contentAspect ?: 1f
+
+    private val sideTravel: Float
+        get() = if (style.adaptsToSubject) {
+            (ClockContour.MAX_OVERHANG + AdaptiveClockFace.GLIDE_UNITS + AdaptiveClockFace.SPREAD_UNITS) /
+                AdaptiveClockGlyphs.boxWidth(style.stacked)
+        } else 0.04f
+    private val topTravel: Float
+        get() = if (style.adaptsToSubject) {
+            AdaptiveClockFace.SPREAD_UNITS / AdaptiveClockGlyphs.boxHeight(style.stacked)
+        } else 0.60f
+    private val bottomTravel: Float
+        get() = if (style.adaptsToSubject) {
+            (AdaptiveClockFace.overshootUnits(style.stacked) + AdaptiveClockFace.GLIDE_UNITS +
+                AdaptiveClockFace.SPREAD_UNITS) / AdaptiveClockGlyphs.boxHeight(style.stacked)
+        } else 0.62f
+
+    val effectivePlacement: ClockPlacement get() = clockPlacementFor(currentContentAspect)
+
+    private fun clockPlacementFor(contentAspect: Float): ClockPlacement {
+        val reserveDate = showDate && autoDatePlacement
+        val scene = if (autoClockPlacement) sceneSource.scene else null
+        val key = PlacementKey(
+            if (autoClockPlacement) AtmosphereClockPolicy.DEFAULT_PLACEMENT else clockPlacement,
+            if (autoClockPlacement || reserveDate) sceneSource.revision else 0,
+            if (autoClockPlacement || reserveDate) (scrollOffsetX * 24f).roundToInt() else 0,
+            if (autoClockPlacement || reserveDate) (scrollWindowX * 256f).roundToInt() else 0,
+            screenAspect, contentAspect, centerCropScene, style.adaptsToSubject, style.stacked,
+            autoClockPlacement, reserveDate
+        )
+        if (key == placementKey) return placementResult
+        placementResult = if (autoClockPlacement) {
+            AutoClockPlacement.choose(key.preferred, scene, sceneViewport(scene), screenAspect,
+                contentAspect, sideTravel, topTravel, bottomTravel, reserveDate)
+        } else {
+            AutoClockPlacement.fit(key.preferred, screenAspect, contentAspect,
+                sideTravel, topTravel, bottomTravel, minTop = if (reserveDate) 0.102f else 0.035f)
+        }
+        placementKey = key
+        return placementResult
+    }
+
+    fun effectiveDatePlacement(dateAspect: Float): ClockPlacement =
+        datePlacementFor(currentContentAspect, dateAspect)
+
+    private fun datePlacementFor(contentAspect: Float, dateAspect: Float): ClockPlacement {
+        val clock = clockPlacementFor(contentAspect)
+        val preferred = if (autoDatePlacement) AtmosphereClockPolicy.DEFAULT_DATE_PLACEMENT else datePlacement
+        val key = DateKey(placementKey, preferred, dateAspect, contentAspect, autoDatePlacement)
+        if (key == dateKey) return dateResult
+        val scene = sceneSource.scene
+        dateResult = if (autoDatePlacement) {
+            AutoClockPlacement.date(preferred, ClockBoxPlacement.contentBox(clock, contentAspect, screenAspect),
+                scene, sceneViewport(scene), screenAspect, dateAspect, topTravel, bottomTravel)
+        } else AutoClockPlacement.fit(preferred, screenAspect, dateAspect, topTravel = 0.05f, bottomTravel = 0.15f)
+        dateKey = key
+        return dateResult
+    }
+
+    private var drawnPlacementKey: PlacementKey? = null
+    private fun placementChanged(): Boolean {
+        effectivePlacement
+        return drawnPlacementKey != placementKey
+    }
+
     /** The Adaptive face's stroke weight, 0 thin .. 1 bold. */
     var weight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT
         set(value) {
@@ -651,7 +771,7 @@ class ClockFaceRenderer(private val context: Context) {
             // next minute redrew the face.
             transitionStartUptimeMs != NO_TRANSITION ||
             entryStartUptimeMs != NO_TRANSITION ||
-            adaptiveNeedsFrame(uptimeMs)
+            placementChanged() || adaptiveNeedsFrame(uptimeMs)
 
     /**
      * The Adaptive face redraws on its own account when what is behind it
@@ -665,7 +785,7 @@ class ClockFaceRenderer(private val context: Context) {
 
     /** The digits' box on screen, which the Adaptive face measures against. */
     private fun adaptiveScreenBox(): ClockBoxRect = ClockBoxPlacement.contentBox(
-        placement = clockPlacement,
+        placement = effectivePlacement,
         contentAspect = AdaptiveClockGlyphs.boxWidth(style.stacked) /
             AdaptiveClockGlyphs.boxHeight(style.stacked),
         screenAspect = screenAspect
@@ -705,13 +825,16 @@ class ClockFaceRenderer(private val context: Context) {
         val timeChanged = key != lastRenderedKey
         val animating = isAnimating(uptimeMs)
         if (!timeChanged && !animating && bitmap != null) return null
-        // The Adaptive face's motion is only smooth at the display's own
-        // rate, so it is never throttled; its frames are cheap enough.
-        val interval = if (isAdaptive) 0L else minimumIntervalMs
+        // Split depth adds a mask lookup to active glyph pixels. Cap those
+        // animation uploads at about 30 fps, but apply new geometry immediately.
+        val interval = if (isAdaptive && depthLayers != ClockDepthLayers.FRONT && minimumIntervalMs > 0L) {
+            maxOf(32L, minimumIntervalMs)
+        } else if (isAdaptive) 0L else minimumIntervalMs
         if (
             !timeChanged &&
             bitmap != null &&
-            uptimeMs - lastRenderUptimeMs < interval
+            uptimeMs - lastRenderUptimeMs < interval &&
+            !placementChanged()
         ) {
             return null
         }
@@ -760,6 +883,7 @@ class ClockFaceRenderer(private val context: Context) {
             incomplete = incompleteRetries <= MAX_INCOMPLETE_RETRIES
         }
 
+        drawnPlacementKey = placementKey
         lastRenderedKey = if (incomplete) Long.MIN_VALUE else key
         lastRenderUptimeMs = uptimeMs
         width = target.width
@@ -999,7 +1123,9 @@ class ClockFaceRenderer(private val context: Context) {
                 val slots = if (style.stacked) 4 else AdaptiveClockGlyphs.SLOT_COUNT
                 change?.let { staggered(it, slot, slots) }
             },
-            uptimeMs = uptimeMs
+            uptimeMs = uptimeMs,
+            glideUnitsX = glideX * glide / unitPx,
+            glideUnitsY = glideY * glide / unitPx
         )
         target.setPixels(pixels, 0, width, 0, 0, width, height)
         // The date does not fade or erode in: it arrives with the clock,
@@ -1211,8 +1337,8 @@ class ClockFaceRenderer(private val context: Context) {
     /** The date's box relative to the digits', as the layout will draw it. */
     private fun dateBoxFor(contentAspect: Float, dateAspect: Float): ClockDateLayout =
         ClockBoxPlacement.relativeDateBox(
-            clock = clockPlacement,
-            date = datePlacement,
+            clock = clockPlacementFor(contentAspect),
+            date = datePlacementFor(contentAspect, dateAspect),
             contentAspect = contentAspect,
             dateAspect = dateAspect,
             screenAspect = screenAspect
@@ -1238,7 +1364,7 @@ class ClockFaceRenderer(private val context: Context) {
         // The second is the date, which can be dragged far from the digits and
         // makes the bitmap that has to span both of them enormous — and that
         // is worst for exactly the small clock the first rule already shrinks.
-        val displayedHeight = clockPlacement.height * screenHeightPx
+        val displayedHeight = clockPlacementFor(built.contentAspect).height * screenHeightPx
         val nominalHeight = max(built.digitsHeight, 1f)
         val area = built.bitmapWidth * built.bitmapHeight
         val wanted = minOf(
@@ -1259,6 +1385,7 @@ class ClockFaceRenderer(private val context: Context) {
             )
         }
         layout = built
+        clockPlacementFor(built.contentAspect)
         return built
     }
 
@@ -1378,7 +1505,8 @@ class ClockFaceRenderer(private val context: Context) {
             textSize * ClockGlyphAtlas.SPREAD_EM
         }
         val marginY = if (adaptive) fieldMargin else textSize * travelEm + fieldMargin * stretch
-        val marginX = if (adaptive) fieldMargin else fieldMargin + textSize * OVERSHOOT_MARGIN_EM
+        val marginX = if (adaptive) fieldMargin + unit * ClockContour.MAX_OVERHANG
+        else fieldMargin + textSize * OVERSHOOT_MARGIN_EM
         val dateMargin = if (drawsDate) {
             max((dateBottom - dateTop) * DATE_MARGIN_FRACTION, 2f) +
                 // The Adaptive face carries its date along as it drifts in.

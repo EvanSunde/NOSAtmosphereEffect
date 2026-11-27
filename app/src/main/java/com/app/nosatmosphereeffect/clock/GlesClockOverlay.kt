@@ -149,6 +149,9 @@ class GlesClockOverlay(
             provider.weight = next.weight
             provider.adaptiveColors = next.adaptiveColors
             provider.adaptToSubject = next.adaptToSubject
+            provider.autoClockPlacement = next.autoClockPlacement
+            provider.autoDatePlacement = next.autoDatePlacement
+            provider.depthLayers = next.depthLayers
             provider.hourFormatOverride = next.hourFormatOverride
         }
         provider.scrollOffsetX = scrollOffsetX
@@ -224,7 +227,7 @@ class GlesClockOverlay(
         // the face where its digits are is what keeps the clock exactly where
         // the user put it whatever else the bitmap has to hold.
         val texture = ClockBoxPlacement.textureBox(
-            placement = current.placement,
+            placement = provider.effectivePlacement,
             face = provider.faceBox,
             screenAspect = safeAspect
         )

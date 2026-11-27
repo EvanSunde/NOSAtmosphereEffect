@@ -87,6 +87,8 @@ internal class VulkanAtmosphereHost(
      * the uniform buffer, because changing any of them changes the bitmap
      * rather than how the shader reads it.
      */
+    @Volatile private var uploadedPlacement: com.app.nosatmosphereeffect.clock.ClockPlacement? = null
+
     private fun applyClockConfiguration(state: AtmosphereRenderState) {
         clockTexture.style = state.clockStyle
         clockTexture.font = state.clockFont
@@ -99,6 +101,9 @@ internal class VulkanAtmosphereHost(
         clockTexture.weight = state.clockWeight
         clockTexture.adaptiveColors = state.clockAdaptiveColors
         clockTexture.adaptToSubject = state.clockAdaptToSubject
+        clockTexture.autoClockPlacement = state.clockAutoPlacement
+        clockTexture.autoDatePlacement = state.clockAutoDatePlacement
+        clockTexture.depthLayers = state.clockDepthLayers
         clockTexture.hourFormatOverride =
             AtmosphereClockPolicy.hourFormatOverride(state.clockHourFormat)
     }
@@ -137,7 +142,13 @@ internal class VulkanAtmosphereHost(
         // this host was the odd one out.
         if (!isolationEnabled) subjectMaskUploaded = false
         updateEffectState { previous ->
+            val placement = uploadedPlacement.takeIf { clockTexture.hasUploadedFace }
             safe.copy(
+                clockCenterX = placement?.centerX ?: safe.clockCenterX,
+                clockTop = placement?.top ?: safe.clockTop,
+                clockHeight = placement?.height ?: safe.clockHeight,
+                clockWidthScale = placement?.widthScale ?: safe.clockWidthScale,
+                clockHeightScale = if (placement == null) safe.clockHeightScale else 1f,
                 // Read from the host's own fields, never carried forward from
                 // the previous state — see subjectMaskUploaded.
                 hasSubject = isolationEnabled && subjectMaskUploaded,
@@ -314,8 +325,15 @@ internal class VulkanAtmosphereHost(
                 clockTexture.markUploaded()
                 val aspect = clockTexture.aspectRatio
                 val box = clockTexture.faceBox
+                val placement = clockTexture.effectivePlacement
+                uploadedPlacement = placement
                 updateEffectState {
                     it.copy(
+                        clockCenterX = placement.centerX,
+                        clockTop = placement.top,
+                        clockHeight = placement.height,
+                        clockHeightScale = 1f,
+                        clockWidthScale = placement.widthScale,
                         clockTextureAspect = aspect,
                         clockFaceContentTop = box.top,
                         clockFaceContentHeight = box.heightFraction,

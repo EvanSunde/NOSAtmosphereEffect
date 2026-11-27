@@ -419,10 +419,23 @@ class PlaylistEditorActivity : ComponentActivity() {
 
         ioExecutor.execute {
             try {
+                val folderImages = if (folders.isNotEmpty() && items.isNotEmpty() &&
+                    items.all { !it.isEdited && it.mediaId != null }
+                ) FolderPlaylistSource.imagesIn(this, folders.map(WatchedFolder::id)) else null
+                val folderById = folderImages?.associateBy(MediaImage::id)
+                val direct = folderById != null && items.all { item ->
+                    folderById[item.mediaId]?.uri == item.originalUri
+                }
                 // Everything currently in the folders counts as seen, so
                 // images removed from this draft are not re-added later.
                 val watch = if (folders.isEmpty()) {
                     FolderWatchState()
+                } else if (direct) {
+                    FolderWatchState(
+                        folders = folders,
+                        direct = true,
+                        excludedMediaIds = folderById.keys - items.mapNotNull { it.mediaId }.toSet()
+                    )
                 } else {
                     FolderWatchState(
                         folders,
@@ -453,17 +466,22 @@ class PlaylistEditorActivity : ComponentActivity() {
                     val glassSettings = GlassEffectPreferences.read(appPreferences)
                     var preferencesTouched = false
                     try {
-                        fileTransactions +=
-                            persistPlaylist(items, bounds.width(), bounds.height())
-
-                        val playlistDir = PlaylistModeManager.standardPlaylistDir(this)
-                        fileTransactions += PlaylistCollectionStore.beginActivatingFirst(
-                            this,
-                            playlistDir,
-                            File(filesDir, PlaylistModeManager.STANDARD_ORIGINALS_DIR),
-                            File(filesDir, WallpaperFitHelper.ACTIVE_WALLPAPER_FILE),
-                            File(filesDir, WallpaperFitHelper.ACTIVE_SOURCE_FILE)
-                        )
+                        if (direct) {
+                            fileTransactions += persistDirectFolderPlaylist(
+                                items.first(), bounds.width(), bounds.height()
+                            )
+                        } else {
+                            fileTransactions +=
+                                persistPlaylist(items, bounds.width(), bounds.height())
+                            val playlistDir = PlaylistModeManager.standardPlaylistDir(this)
+                            fileTransactions += PlaylistCollectionStore.beginActivatingFirst(
+                                this,
+                                playlistDir,
+                                File(filesDir, PlaylistModeManager.STANDARD_ORIGINALS_DIR),
+                                File(filesDir, WallpaperFitHelper.ACTIVE_WALLPAPER_FILE),
+                                File(filesDir, WallpaperFitHelper.ACTIVE_SOURCE_FILE)
+                            )
+                        }
                         preferencesTouched = true
                         items.firstOrNull()?.let {
                             WallpaperFitHelper.setActiveModes(this, it.fitMode, it.fillMode)
@@ -473,7 +491,15 @@ class PlaylistEditorActivity : ComponentActivity() {
                             atmosphereGlassEnabled,
                             glassSettings
                         )
+                        if (direct && !getSharedPreferences(WALLPAPER_PREFERENCES, Context.MODE_PRIVATE)
+                                .edit().putString(KEY_LAST_PLAYLIST_IMAGE, items.first().mediaId.toString())
+                                .commit()
+                        ) throw IOException("Could not remember the displayed folder image")
                         FileTransactions.commitAll(fileTransactions)
+                        if (direct) {
+                            File(filesDir, WallpaperFitHelper.ACTIVE_SOURCE_FILE).delete()
+                            File(filesDir, WallpaperFitHelper.NEXT_SOURCE_FILE).delete()
+                        }
                     } catch (failure: Exception) {
                         FileTransactions.rollbackAll(fileTransactions, failure)
                         if (preferencesTouched) {
@@ -585,6 +611,45 @@ class PlaylistEditorActivity : ComponentActivity() {
         } catch (failure: Exception) {
             cleanupStaging(stagedImages, failure)
             cleanupStaging(stagedOriginals, failure)
+            throw failure
+        }
+    }
+
+    /** A folder playlist only needs the currently displayed, fitted image on disk. */
+    private fun persistDirectFolderPlaylist(
+        first: PlaylistItem,
+        width: Int,
+        height: Int
+    ): List<FileTransactions.ReplacementTransaction> {
+        if (width <= 0 || height <= 0) throw IOException("Display dimensions are unavailable")
+        val token = UUID.randomUUID().toString()
+        val images = File(filesDir, ".playlist-$token.staged")
+        val originals = File(filesDir, ".playlist-originals-$token.staged")
+        val wallpaper = File(filesDir, ".active-wallpaper-$token.staged")
+        val transactions = mutableListOf<FileTransactions.ReplacementTransaction>()
+        try {
+            FileTransactions.prepareEmptyDirectory(images)
+            FileTransactions.prepareEmptyDirectory(originals)
+            PlaylistImageRef.materialize(
+                this,
+                PlaylistImageRef.Ref(first.originalUri, width, height),
+                wallpaper,
+                source = null,
+                quality = 90
+            )
+            transactions += FileTransactions.beginReplacingDirectories(
+                listOf(
+                    images to PlaylistModeManager.standardPlaylistDir(this),
+                    originals to File(filesDir, PlaylistModeManager.STANDARD_ORIGINALS_DIR)
+                )
+            )
+            transactions += FileTransactions.beginReplacingFiles(
+                listOf(wallpaper to File(filesDir, WallpaperFitHelper.ACTIVE_WALLPAPER_FILE))
+            )
+            return transactions
+        } catch (failure: Exception) {
+            FileTransactions.rollbackAll(transactions, failure)
+            listOf(images, originals, wallpaper).forEach { cleanupStaging(it, failure) }
             throw failure
         }
     }
@@ -750,7 +815,7 @@ class PlaylistEditorActivity : ComponentActivity() {
     private fun applyWatchState(state: FolderWatchState) {
         draftState.watchedFolders.clear()
         draftState.watchedFolders.addAll(state.folders)
-        draftState.knownMediaIds = state.knownMediaIds
+        draftState.knownMediaIds = if (state.direct) state.excludedMediaIds else state.knownMediaIds
     }
 
     /** Replaces the watched folders and adds images from newly chosen ones. */

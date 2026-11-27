@@ -19,7 +19,9 @@ internal data class WatchedFolder(
  */
 internal data class FolderWatchState(
     val folders: List<WatchedFolder> = emptyList(),
-    val knownMediaIds: Set<Long> = emptySet()
+    val knownMediaIds: Set<Long> = emptySet(),
+    val direct: Boolean = false,
+    val excludedMediaIds: Set<Long> = emptySet()
 ) {
     val isEmpty: Boolean get() = folders.isEmpty()
 
@@ -29,7 +31,12 @@ internal data class FolderWatchState(
                 put(JSONObject().put(KEY_ID, folder.id).put(KEY_NAME, folder.name))
             }
         })
-        put(KEY_KNOWN, JSONArray().apply { knownMediaIds.forEach(::put) })
+        if (direct) {
+            put(KEY_DIRECT, true)
+            put(KEY_EXCLUDED, JSONArray().apply { excludedMediaIds.forEach(::put) })
+        } else {
+            put(KEY_KNOWN, JSONArray().apply { knownMediaIds.forEach(::put) })
+        }
     }
 
     companion object {
@@ -37,6 +44,8 @@ internal data class FolderWatchState(
         private const val KEY_ID = "id"
         private const val KEY_NAME = "name"
         private const val KEY_KNOWN = "known"
+        private const val KEY_DIRECT = "direct"
+        private const val KEY_EXCLUDED = "excluded"
 
         fun fromJson(json: JSONObject?): FolderWatchState {
             if (json == null) return FolderWatchState()
@@ -54,7 +63,15 @@ internal data class FolderWatchState(
             val known = json.optJSONArray(KEY_KNOWN)?.let { array ->
                 (0 until array.length()).map(array::optLong).toSet()
             }.orEmpty()
-            return FolderWatchState(folders.distinctBy(WatchedFolder::id), known)
+            val excluded = json.optJSONArray(KEY_EXCLUDED)?.let { array ->
+                (0 until array.length()).map(array::optLong).toSet()
+            }.orEmpty()
+            return FolderWatchState(
+                folders.distinctBy(WatchedFolder::id),
+                known,
+                json.optBoolean(KEY_DIRECT, false),
+                excluded
+            )
         }
     }
 }

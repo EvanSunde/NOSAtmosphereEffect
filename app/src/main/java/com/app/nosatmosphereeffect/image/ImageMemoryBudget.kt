@@ -34,6 +34,12 @@ import android.content.Context
  */
 object ImageMemoryBudget {
 
+    /** A live wallpaper may keep the current image and transition images at once. */
+    private const val MAX_RENDER_DECODE_BYTES = 32L * 1024L * 1024L
+
+    fun renderBudgetBytes(context: Context): Long =
+        budgetBytes(context).coerceAtMost(MAX_RENDER_DECODE_BYTES)
+
     /** ARGB_8888. */
     private const val BYTES_PER_PIXEL = 4L
 

@@ -809,6 +809,9 @@ class AtmosphereRenderer(
         val layout = clockLayout
         // Pushed before the face is rendered: the date is placed in digit-box
         // widths, so the face has to know both boxes and the screen's shape.
+        clockTexture.autoClockPlacement = layout.autoClockPlacement
+        clockTexture.autoDatePlacement = layout.autoDatePlacement
+        clockTexture.depthLayers = layout.depthLayers
         clockTexture.clockPlacement = layout.placement
         clockTexture.datePlacement = layout.datePlacement
         clockTexture.screenAspect = safeAspect
@@ -854,7 +857,7 @@ class AtmosphereRenderer(
         // was put. Asking the face where its digits sit is what keeps the
         // clock exactly where the user placed it.
         val texture = ClockBoxPlacement.textureBox(
-            placement = layout.placement,
+            placement = clockTexture.effectivePlacement,
             face = clockTexture.faceBox,
             screenAspect = safeAspect
         )

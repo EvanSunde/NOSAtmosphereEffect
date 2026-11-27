@@ -26,14 +26,36 @@ class ClockScene internal constructor(
     /** 0..255 per cell; null until segmentation has answered. */
     private val subject: ByteArray?,
     private val subjectWidth: Int,
-    private val subjectHeight: Int
+    private val subjectHeight: Int,
+    private val light: ByteArray? = null,
+    private val lightWidth: Int = 0,
+    private val lightHeight: Int = 0
 ) {
     /** True once segmentation has answered, whether or not it found anyone. */
     val subjectKnown: Boolean
         get() = subject != null
 
     internal fun withSubject(grid: ByteArray, width: Int, height: Int): ClockScene =
-        ClockScene(sourceAspect, grid, width, height)
+        ClockScene(sourceAspect, grid, width, height, light, lightWidth, lightHeight)
+
+    internal val hasLight: Boolean get() = light != null
+
+    /** Bilinear sampling keeps line detection smooth as the wallpaper pans. */
+    internal fun lightAt(u: Float, v: Float): Float {
+        val grid = light ?: return 0.5f
+        val x = (u * lightWidth - 0.5f).coerceIn(0f, (lightWidth - 1).toFloat())
+        val y = (v * lightHeight - 0.5f).coerceIn(0f, (lightHeight - 1).toFloat())
+        val x0 = x.toInt()
+        val y0 = y.toInt()
+        val x1 = (x0 + 1).coerceAtMost(lightWidth - 1)
+        val y1 = (y0 + 1).coerceAtMost(lightHeight - 1)
+        fun at(ix: Int, iy: Int): Int = grid[iy * lightWidth + ix].toInt() and 0xff
+        val dx = x - x0
+        val dy = y - y0
+        val above = at(x0, y0) * (1f - dx) + at(x1, y0) * dx
+        val below = at(x0, y1) * (1f - dx) + at(x1, y1) * dx
+        return (above * (1f - dy) + below * dy) / 255f
+    }
 
     /** Subject coverage at image coordinates (u, v), 0..1. */
     fun subjectAt(u: Float, v: Float): Float {
@@ -48,15 +70,28 @@ class ClockScene internal constructor(
     companion object {
         /** Subject grid resolution along the image's longer side. */
         private const val SUBJECT_CELLS = 192
+        private const val LIGHT_CELLS = 128
 
-        /** The scene for [bitmap] before its mask is known. Only its shape is read. */
+        /** Retain a tiny lightness map; the full wallpaper bitmap stays with its owner. */
         fun fromWallpaper(bitmap: Bitmap): ClockScene? {
             if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+            val (width, height) = gridSize(bitmap.width, bitmap.height, LIGHT_CELLS)
+            val pixels = sample(bitmap, width, height)
+            val light = pixels?.let { values ->
+                ByteArray(values.size) { i ->
+                    val pixel = values[i]
+                    ((54 * Color.red(pixel) + 183 * Color.green(pixel) +
+                        19 * Color.blue(pixel)) shr 8).toByte()
+                }
+            }
             return ClockScene(
                 sourceAspect = bitmap.width.toFloat() / bitmap.height.toFloat(),
                 subject = null,
                 subjectWidth = 0,
-                subjectHeight = 0
+                subjectHeight = 0,
+                light = light,
+                lightWidth = width,
+                lightHeight = height
             )
         }
 

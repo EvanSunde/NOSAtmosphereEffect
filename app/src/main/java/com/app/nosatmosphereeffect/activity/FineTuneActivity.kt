@@ -32,6 +32,7 @@ import com.app.nosatmosphereeffect.effect.SubjectModelState
 import com.app.nosatmosphereeffect.wallpaper.WallpaperBehaviorPreferences
 import com.app.nosatmosphereeffect.wallpaper.WallpaperBehaviorSettings
 import com.app.nosatmosphereeffect.image.WallpaperFitHelper
+import com.app.nosatmosphereeffect.playlist.PlaylistTouchPreferences
 import com.app.nosatmosphereeffect.renderer.backend.GraphicsBackendPreference
 import com.app.nosatmosphereeffect.renderer.backend.GraphicsBackendPreferences
 import com.app.nosatmosphereeffect.renderer.vulkan.VulkanSupport
@@ -170,6 +171,7 @@ class FineTuneActivity : ComponentActivity() {
             subjectSegmentationEnabled =
                 prefs.readBoolean(CanvasSubjectSettings.ENABLED_KEY, false),
             scrollEnabled = WallpaperFitHelper.isScrollEnabled(this),
+            doubleTapToChangeImage = PlaylistTouchPreferences.isEnabled(this),
             rendererPreference = GraphicsBackendPreferences.read(this)
         )
 
@@ -269,6 +271,7 @@ class FineTuneActivity : ComponentActivity() {
         }
         GraphicsBackendPreferences.write(this, result.rendererPreference)
         wpPrefs.edit { putLong("rotation_interval_minutes", selectedRotationValue) }
+        PlaylistTouchPreferences.setEnabled(this, result.doubleTapToChangeImage)
         WallpaperBehaviorPreferences.write(
             this,
             WallpaperBehaviorSettings(
@@ -356,6 +359,7 @@ class FineTuneActivity : ComponentActivity() {
     private fun resetSettings(prefs: SharedPreferences) {
         GraphicsBackendPreferences.reset(this)
         WallpaperBehaviorPreferences.reset(this)
+        PlaylistTouchPreferences.setEnabled(this, false)
         prefs.edit {
             remove("poll_interval")
             remove("lock_delay")

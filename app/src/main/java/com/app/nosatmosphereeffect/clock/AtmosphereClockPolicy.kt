@@ -119,6 +119,9 @@ object AtmosphereClockPolicy {
      */
     const val DEFAULT_FROST = 0f
     const val DEFAULT_WEIGHT = 0.55f
+    const val AUTO_CLOCK_PLACEMENT_KEY = "clock_auto_placement"
+    const val AUTO_DATE_PLACEMENT_KEY = "clock_auto_date_placement"
+    const val DEPTH_LAYERS_KEY = "clock_depth_layers"
     const val DEFAULT_DEPTH = true
     const val DEFAULT_DATE = false
 
@@ -265,22 +268,11 @@ object AtmosphereClockPolicy {
 
     fun supportsDepth(effectId: String?): Boolean = effectId in DEPTH_EFFECT_IDS
 
-    /**
-     * The clock is single-image only for now.
-     *
-     * In playlist and theme modes the wallpaper swaps underneath the clock,
-     * which breaks two things at once: the position that was calibrated
-     * against one photo is wrong for the next, and the wallpaper-derived
-     * "Auto" colour would have to re-derive on every rotation. Neither is
-     * unsolvable, but neither is solved, so the honest behaviour is to keep
-     * the clock off rather than show a badly placed one.
-     */
     fun resolveEnabled(
         effectId: String?,
-        requested: Boolean,
-        singleImageMode: Boolean = true
+        requested: Boolean
     ): Boolean {
-        return supportsEffect(effectId) && singleImageMode && requested
+        return supportsEffect(effectId) && requested
     }
 
     fun sanitizeCenterX(value: Float): Float {

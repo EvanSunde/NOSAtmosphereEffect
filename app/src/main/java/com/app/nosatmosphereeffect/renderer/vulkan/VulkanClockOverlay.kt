@@ -74,7 +74,13 @@ internal class VulkanClockOverlay(
             )
         }
         val box = uploader.faceBox
+        val placement = uploader.effectivePlacement
         return state.copy(
+            centerX = placement.centerX,
+            top = placement.top,
+            height = placement.height,
+            heightScale = 1f,
+            widthScale = placement.widthScale,
             textureAspect = uploader.aspectRatio,
             faceContentTop = box.top,
             faceContentHeight = box.heightFraction,
@@ -149,6 +155,9 @@ internal class VulkanClockOverlay(
             uploader.weight = next.weight
             uploader.adaptiveColors = next.adaptiveColors
             uploader.adaptToSubject = next.adaptToSubject
+            uploader.autoClockPlacement = next.autoClockPlacement
+            uploader.autoDatePlacement = next.autoDatePlacement
+            uploader.depthLayers = next.depthLayers
             uploader.clockPlacement = next.placement
             uploader.datePlacement = next.datePlacement
             uploader.hourFormatOverride = next.hourFormatOverride

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import com.app.nosatmosphereeffect.image.WallpaperFitHelper
 import com.app.nosatmosphereeffect.storage.FileTransactions
+import com.app.nosatmosphereeffect.storage.ActiveFolderWatch
 import com.app.nosatmosphereeffect.storage.PlaylistImageRef
 import com.app.nosatmosphereeffect.storage.UriFiles
 import com.app.nosatmosphereeffect.storage.WallpaperStorageCoordinator
@@ -30,6 +31,7 @@ object PlaylistRotationController {
         context: Context,
         isThemeChange: Boolean,
         currentNightMode: Boolean,
+        manualChange: Boolean = false,
         queueTransition: (Bitmap) -> Unit,
         requestRender: () -> Unit,
         notifyColorsChanged: () -> Unit
@@ -43,6 +45,7 @@ object PlaylistRotationController {
                             context = appContext,
                             isThemeChange = isThemeChange,
                             currentNightMode = currentNightMode,
+                            manualChange = manualChange,
                             queueTransition = queueTransition,
                             requestRender = requestRender,
                             notifyColorsChanged = notifyColorsChanged
@@ -61,6 +64,7 @@ object PlaylistRotationController {
         context: Context,
         isThemeChange: Boolean,
         currentNightMode: Boolean,
+        manualChange: Boolean,
         queueTransition: (Bitmap) -> Unit,
         requestRender: () -> Unit,
         notifyColorsChanged: () -> Unit
@@ -68,6 +72,15 @@ object PlaylistRotationController {
         val mode = PlaylistModeManager.getMode(context)
         if (mode == PlaylistModeManager.MODE_SINGLE) return
         if (isThemeChange && mode != PlaylistModeManager.MODE_THEME) return
+
+        val directWatch = if (mode == PlaylistModeManager.MODE_STANDARD && !isThemeChange) {
+            ActiveFolderWatch.read(context).takeIf { it.direct && !it.isEmpty }
+        } else null
+        if (directWatch != null) {
+            rotateDirectFolder(context, directWatch, manualChange, queueTransition,
+                requestRender, notifyColorsChanged)
+            return
+        }
 
         // Folder playlists follow their folders even while the app is closed.
         if (!isThemeChange && mode == PlaylistModeManager.MODE_STANDARD) {
@@ -96,7 +109,7 @@ object PlaylistRotationController {
             intervalMinutes = prefs.getLong("rotation_interval_minutes", 0L),
             lastRotationMillis = prefs.getLong("last_rotation_timestamp", 0L),
             nowMillis = nowMillis,
-            forceRotate = forceRotate
+            forceRotate = forceRotate || (manualChange && playlistFiles.size > 1)
         )
         if (!decision.shouldRotate) return
 
@@ -136,6 +149,94 @@ object PlaylistRotationController {
         if (forceRotate) FolderPlaylistSource.clearForcedRotation(context)
         requestRender()
         notifyColorsChanged()
+    }
+
+    private fun rotateDirectFolder(
+        context: Context,
+        watch: com.app.nosatmosphereeffect.storage.FolderWatchState,
+        manualChange: Boolean,
+        queueTransition: (Bitmap) -> Unit,
+        requestRender: () -> Unit,
+        notifyColorsChanged: () -> Unit
+    ) {
+        val images = FolderPlaylistSource.imagesIn(context, watch.folders.map { it.id })
+            ?.filter { it.id !in watch.excludedMediaIds }
+            .orEmpty()
+        if (images.isEmpty()) return
+        val prefs = context.getSharedPreferences("wallpaper_prefs", Context.MODE_PRIVATE)
+        val key = PlaylistModeManager.lastImagePreferenceKey(PlaylistModeManager.MODE_STANDARD, false)
+        val previous = prefs.getString(key, null)
+        val previousPresent = images.any { it.id.toString() == previous }
+        val now = System.currentTimeMillis()
+        val decision = PlaylistRotationPolicy.decide(
+            mode = PlaylistModeManager.MODE_STANDARD,
+            isThemeChange = false,
+            isNightMode = false,
+            activeThemeState = -1,
+            playlistSize = images.size,
+            intervalMinutes = prefs.getLong("rotation_interval_minutes", 0L),
+            lastRotationMillis = prefs.getLong("last_rotation_timestamp", 0L),
+            nowMillis = now,
+            forceRotate = !previousPresent || (manualChange && images.size > 1)
+        )
+        if (!decision.shouldRotate) return
+        val queueKey = key + QUEUE_SUFFIX
+        val playedKey = key + PLAYED_SUFFIX
+        val shuffle = PlaylistRotationPolicy.shuffleQueue(
+            prefs.readNames(queueKey), prefs.readNames(playedKey),
+            images.map { it.id.toString() }, previous
+        )
+        val byId = images.associateBy { it.id.toString() }
+        val attempted = mutableListOf<String>()
+        val selected = shuffle.queue.take(MAX_ATTEMPTS).firstOrNull { id ->
+            attempted += id
+            byId[id]?.let { stageDirectImage(context, it, queueTransition) } == true
+        } ?: return
+        prefs.edit()
+            .putString(key, selected)
+            .putString(queueKey, (shuffle.queue.drop(attempted.size) + attempted.filter { it != selected })
+                .joinToString(NAME_SEPARATOR))
+            .putString(playedKey, (shuffle.played + selected).joinToString(NAME_SEPARATOR))
+            .putLong("last_rotation_timestamp", now)
+            .commit()
+        requestRender()
+        notifyColorsChanged()
+    }
+
+    private fun stageDirectImage(
+        context: Context,
+        image: MediaImage,
+        queueTransition: (Bitmap) -> Unit
+    ): Boolean {
+        val next = File(context.filesDir, WallpaperFitHelper.NEXT_WALLPAPER_FILE)
+        var decoded: Bitmap? = null
+        return try {
+            val bounds = context.resources.displayMetrics
+            PlaylistImageRef.materialize(
+                context,
+                PlaylistImageRef.Ref(image.uri, bounds.widthPixels, bounds.heightPixels),
+                next,
+                source = null,
+                quality = 90
+            )
+            WallpaperFitHelper.setNextModes(context, WallpaperFitHelper.MODE_FILL,
+                WallpaperFitHelper.FILL_BLACK)
+            val bitmap = WallpaperFitHelper.decodeNextForDisplay(context) ?: return false
+            decoded = bitmap
+            FileTransactions.replaceFiles(listOf(
+                next to File(context.filesDir, WallpaperFitHelper.ACTIVE_WALLPAPER_FILE)
+            ))
+            File(context.filesDir, WallpaperFitHelper.ACTIVE_SOURCE_FILE).delete()
+            File(context.filesDir, WallpaperFitHelper.NEXT_SOURCE_FILE).delete()
+            WallpaperFitHelper.promoteNextMode(context)
+            queueTransition(bitmap)
+            decoded = null
+            true
+        } catch (error: Exception) {
+            decoded?.takeUnless(Bitmap::isRecycled)?.recycle()
+            Log.w(TAG, "Could not display folder image ${image.uri}", error)
+            false
+        }
     }
 
     /**

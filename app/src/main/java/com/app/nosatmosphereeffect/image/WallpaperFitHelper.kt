@@ -275,11 +275,11 @@ object WallpaperFitHelper {
         var source: Bitmap? = null
         val srcFile = File(filesDir, ACTIVE_SOURCE_FILE)
         if (srcFile.exists()) {
-            source = decodeFileSampled(srcFile, ImageMemoryBudget.budgetBytes(context))
+            source = decodeFileSampled(srcFile, ImageMemoryBudget.renderBudgetBytes(context))
         }
         if (source == null) {
             val file = File(filesDir, ACTIVE_WALLPAPER_FILE)
-            if (file.exists()) source = BitmapFactory.decodeFile(file.absolutePath)
+            if (file.exists()) source = decodeFileSampled(file, ImageMemoryBudget.renderBudgetBytes(context))
         }
         if (source == null) {
             val placeholder = Bitmap.createBitmap(surfaceW, surfaceH, Bitmap.Config.ARGB_8888)
@@ -364,14 +364,14 @@ object WallpaperFitHelper {
         if (needsSourceImage(mode)) {
             val srcFile = File(filesDir, ACTIVE_SOURCE_FILE)
             if (srcFile.exists()) {
-                source = decodeFileSampled(srcFile, ImageMemoryBudget.budgetBytes(context))
+                source = decodeFileSampled(srcFile, ImageMemoryBudget.renderBudgetBytes(context))
             }
         }
 
         if (source == null) {
             val file = File(filesDir, ACTIVE_WALLPAPER_FILE)
             if (file.exists()) {
-                source = BitmapFactory.decodeFile(file.absolutePath)
+                source = decodeFileSampled(file, ImageMemoryBudget.renderBudgetBytes(context))
             }
         }
 
@@ -566,13 +566,13 @@ object WallpaperFitHelper {
         if (isScrollEnabled(context) || needsSourceImage(getNextFitMode(context))) {
             val srcFile = File(filesDir, NEXT_SOURCE_FILE)
             if (srcFile.exists()) {
-                val bitmap = decodeFileSampled(srcFile, ImageMemoryBudget.budgetBytes(context))
+                val bitmap = decodeFileSampled(srcFile, ImageMemoryBudget.renderBudgetBytes(context))
                 if (bitmap != null) return bitmap
             }
         }
         val nextFile = File(filesDir, NEXT_WALLPAPER_FILE)
         if (!nextFile.exists()) return null
-        return BitmapFactory.decodeFile(nextFile.absolutePath)
+        return decodeFileSampled(nextFile, ImageMemoryBudget.renderBudgetBytes(context))
     }
 
     /**

@@ -15,6 +15,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
 import android.view.SurfaceHolder
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import com.app.nosatmosphereeffect.clock.ClockOverlayState
@@ -24,6 +26,7 @@ import com.app.nosatmosphereeffect.wallpaper.GLWallpaperService
 import com.app.nosatmosphereeffect.wallpaper.EffectStatePolicy
 import com.app.nosatmosphereeffect.playlist.PlaylistModeManager
 import com.app.nosatmosphereeffect.playlist.PlaylistRotationController
+import com.app.nosatmosphereeffect.playlist.PlaylistTouchPreferences
 import com.app.nosatmosphereeffect.transition.WakeRandom
 import com.app.nosatmosphereeffect.transition.WakeTransition
 import com.app.nosatmosphereeffect.transition.WakeTransitionSettings
@@ -113,12 +116,7 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
         }
     }
 
-    /**
-     * Whether the clock may show: it is single-image only (a position
-     * calibrated against one photo is wrong for the next). Read defensively —
-     * the clock is decoration, and a failure deciding the playlist mode must
-     * not abort configuring the effect itself.
-     */
+    /** Selects the first clock style for a playlist. */
     protected fun isClockSingleImageMode(): Boolean = runCatching {
         !PlaylistModeManager.isPlaylistMode(applicationContext)
     }.getOrDefault(true)
@@ -157,6 +155,22 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
         private var keyguardManager: KeyguardManager? = null
         private var keyguardLookupAttempted = false
         private var keyguardFailureLogged = false
+        private var doubleTapToChangeImage = false
+        private val tapDetector = GestureDetector(
+            this@AnimatedEffectWallpaperService,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (doubleTapToChangeImage && isVisible && !isPreview &&
+                        PlaylistModeManager.isPlaylistMode(applicationContext)
+                    ) {
+                        rotateWallpaper(manualChange = true)
+                    }
+                    return true
+                }
+            }
+        )
 
         private val events = WallpaperEventController(
             context = this@AnimatedEffectWallpaperService,
@@ -184,6 +198,7 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             if (!isPreview) LiveWallpaperEngines.add(this, effectId)
+            updateTouchEvents()
 
             val createdRenderer = try {
                 createEffectRenderer()
@@ -223,6 +238,15 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
             runInitializationStep("start wallpaper event handling") {
                 events.start(initiallyLocked = isKeyguardLocked())
             }
+        }
+
+        override fun onTouchEvent(event: MotionEvent) {
+            super.onTouchEvent(event)
+            if (doubleTapToChangeImage) tapDetector.onTouchEvent(event)
+        }
+
+        private fun updateTouchEvents() {
+            setTouchEventsEnabled(doubleTapToChangeImage)
         }
 
         override fun onDestroy() {
@@ -484,13 +508,15 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
 
         private fun rotateWallpaper(
             isThemeChange: Boolean = false,
-            currentNightMode: Boolean = false
+            currentNightMode: Boolean = false,
+            manualChange: Boolean = false
         ) {
             try {
                 PlaylistRotationController.rotateAsync(
                     context = applicationContext,
                     isThemeChange = isThemeChange,
                     currentNightMode = currentNightMode,
+                    manualChange = manualChange,
                     queueTransition = { bitmap ->
                         val currentRenderer = renderer
                         if (currentRenderer == null) {
@@ -547,6 +573,8 @@ abstract class AnimatedEffectWallpaperService<R : Any> : GLWallpaperService() {
 
         private fun applyRendererConfig(currentRenderer: R) {
             timing = readTimingPreferences()
+            doubleTapToChangeImage = PlaylistTouchPreferences.isEnabled(this@AnimatedEffectWallpaperService)
+            updateTouchEvents()
             behavior = WallpaperBehaviorPreferences.read(
                 this@AnimatedEffectWallpaperService
             )

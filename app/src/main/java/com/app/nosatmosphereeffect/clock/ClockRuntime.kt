@@ -7,6 +7,7 @@ import com.app.nosatmosphereeffect.clock.ClockOverlayState
 import com.app.nosatmosphereeffect.clock.ClockPalette
 import com.app.nosatmosphereeffect.renderer.atmosphere.AtmosphereRenderController
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The two pieces of clock machinery that live above the renderer rather than
@@ -55,6 +56,7 @@ class ClockRuntime(
 
     @Volatile private var requestedColor: Int = ClockPalette.AUTO
     @Volatile private var resolvedAutoColor: Int? = null
+    private val wallpaperGeneration = AtomicLong()
     @Volatile private var closed = false
     /** Whether the clock is on; a colour for a clock that is off is never worked out. */
     @Volatile private var clockEnabled = false
@@ -93,6 +95,8 @@ class ClockRuntime(
      * previous photo is stale.
      */
     fun invalidateWallpaperColor() {
+        wallpaperGeneration.incrementAndGet()
+        resolvedAutoColor = null
         ClockPalette.invalidateAutoColor()
         // Decoding the photo for a colour costs real work on every new image
         // and playlist rotation, so only a clock that is showing asks for it.
@@ -108,11 +112,13 @@ class ClockRuntime(
     private fun refreshAutoColor() {
         // Never starts the thread for an engine that has already shut down.
         if (closed) return
+        val generation = wallpaperGeneration.get()
         val submitted = runCatching {
             colorWorkerStarted = true
             colorWorker.execute {
                 if (closed) return@execute
                 val derived = ClockPalette.autoColorFor(appContext) ?: return@execute
+                if (generation != wallpaperGeneration.get()) return@execute
                 if (derived == resolvedAutoColor) return@execute
                 resolvedAutoColor = derived
                 // The user may have picked a fixed colour while this was in

@@ -71,6 +71,8 @@ internal class VulkanClockTextureUploader(context: Context) {
      *  placement into the rectangle the shader samples. */
     val faceBox: ClockFaceBox
         get() = face.faceBox
+    val effectivePlacement: ClockPlacement
+        get() = face.effectivePlacement
     var animateDigits: Boolean
         get() = face.animateDigits
         set(value) { face.animateDigits = value }
@@ -98,6 +100,16 @@ internal class VulkanClockTextureUploader(context: Context) {
         set(value) { face.adaptiveColors = value }
 
     /** The Adaptive face fits itself around the subject; off, it ignores it. */
+    var autoClockPlacement: Boolean
+        get() = face.autoClockPlacement
+        set(value) { face.autoClockPlacement = value }
+    var autoDatePlacement: Boolean
+        get() = face.autoDatePlacement
+        set(value) { face.autoDatePlacement = value }
+    var depthLayers: com.app.nosatmosphereeffect.clock.ClockDepthLayers
+        get() = face.depthLayers
+        set(value) { face.depthLayers = value }
+
     var adaptToSubject: Boolean
         get() = face.adaptToSubject
         set(value) { face.adaptToSubject = value }

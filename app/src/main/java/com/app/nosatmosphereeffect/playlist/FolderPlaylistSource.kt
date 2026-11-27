@@ -123,6 +123,7 @@ internal object FolderPlaylistSource {
             }
             val watch = ActiveFolderWatch.read(context)
             if (watch.isEmpty) return@runExclusive unchanged
+            if (watch.direct) return@runExclusive unchanged
             val playlistDir = PlaylistModeManager.standardPlaylistDir(context)
             // This runs on every screen-off. When none of the followed folders,
             // the watch or the playlist has changed since the last sync, there

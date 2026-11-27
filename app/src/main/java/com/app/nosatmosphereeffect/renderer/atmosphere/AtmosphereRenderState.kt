@@ -97,6 +97,10 @@ data class AtmosphereRenderState(
      * face to tint each digit instead.
      */
     val clockAdaptiveColors: Boolean = false,
+    val clockAutoPlacement: Boolean = true,
+    val clockAutoDatePlacement: Boolean = true,
+    val clockDepthLayers: com.app.nosatmosphereeffect.clock.ClockDepthLayers =
+        com.app.nosatmosphereeffect.clock.ClockDepthLayers.FRONT,
     /** See ClockOverlayState.adaptToSubject. */
     val clockAdaptToSubject: Boolean = AtmosphereClockPolicy.DEFAULT_DEPTH,
     /**
@@ -197,7 +201,10 @@ data class AtmosphereRenderState(
      */
     fun needsSubjectMask(): Boolean {
         return (glassEnabled && glassBackgroundOnly) ||
-            (clockEnabled && (clockDepthEnabled || (clockStyle.adaptsToSubject && clockAdaptToSubject)))
+            (clockEnabled && (clockDepthEnabled ||
+                (clockStyle.adaptsToSubject && (clockAdaptToSubject || clockAutoPlacement ||
+                    (clockShowDate && clockAutoDatePlacement) ||
+                    clockDepthLayers != com.app.nosatmosphereeffect.clock.ClockDepthLayers.FRONT))))
     }
 
     val clockStyle: ClockStyle
@@ -247,6 +254,9 @@ data class AtmosphereRenderState(
             clockEnabled = safe.enabled,
             clockDepthEnabled = safe.depthEnabled,
             clockAdaptToSubject = safe.adaptToSubject,
+            clockAutoPlacement = safe.autoClockPlacement,
+            clockAutoDatePlacement = safe.autoDatePlacement,
+            clockDepthLayers = safe.depthLayers,
             clockStyleId = safe.styleId,
             clockFontId = safe.fontId,
             clockShowDate = safe.showDate,
@@ -277,6 +287,9 @@ data class AtmosphereRenderState(
         enabled = clockEnabled,
         depthEnabled = clockDepthEnabled,
         adaptToSubject = clockAdaptToSubject,
+        autoClockPlacement = clockAutoPlacement,
+        autoDatePlacement = clockAutoDatePlacement,
+        depthLayers = clockDepthLayers,
         styleId = clockStyleId,
         fontId = clockFontId,
         showDate = clockShowDate,

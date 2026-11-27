@@ -560,7 +560,7 @@ void main() {
                 finalColor,
                 beforeClock,
                 // At any opacity: the clock's own opacity was applied when it was drawn.
-                subjectCoverage
+                subjectCoverage * 0.74
             );
         }
     }

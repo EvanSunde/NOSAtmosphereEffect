@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import com.app.nosatmosphereeffect.R
 import com.app.nosatmosphereeffect.playlist.PlaylistModeManager
+import com.app.nosatmosphereeffect.playlist.FolderPlaylistSource
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
@@ -55,7 +56,8 @@ internal object SavedPlaylistLibrary {
 
     fun exists(context: Context, id: String?): Boolean {
         return id != null && validId.matches(id) &&
-            PlaylistModeManager.imageFiles(imagesDir(context, id)).isNotEmpty()
+            (PlaylistModeManager.imageFiles(imagesDir(context, id)).isNotEmpty() ||
+                watchState(context, id).let { it.direct && !it.isEmpty })
     }
 
     fun list(context: Context): List<SavedPlaylistSummary> {
@@ -65,23 +67,29 @@ internal object SavedPlaylistLibrary {
             .filter { it.isDirectory && validId.matches(it.name) }
             .mapNotNull { directory ->
                 val images = PlaylistModeManager.imageFiles(File(directory, IMAGES_DIR))
-                if (images.isEmpty()) return@mapNotNull null
                 val info = readInfo(directory)
+                val watch = FolderWatchState.fromJson(info?.optJSONObject(KEY_WATCH))
+                if (images.isEmpty() && (!watch.direct || watch.isEmpty)) return@mapNotNull null
+                val directImages = if (watch.direct) {
+                    FolderPlaylistSource.imagesIn(context, watch.folders.map(WatchedFolder::id))
+                        ?.filter { it.id !in watch.excludedMediaIds }
+                        .orEmpty()
+                } else emptyList()
                 SavedPlaylistSummary(
                     id = directory.name,
                     name = info?.optString(KEY_NAME)?.takeIf(String::isNotBlank)
                         ?: context.getString(R.string.saved_default_name),
-                    imageCount = images.size,
+                    imageCount = if (watch.direct) directImages.size else images.size,
                     updatedAt = info?.optLong(KEY_UPDATED, directory.lastModified())
                         ?: directory.lastModified(),
-                    cover = images.first().let { first ->
+                    cover = if (watch.direct) directImages.firstOrNull()?.uri else images.first().let { first ->
                         if (PlaylistImageRef.isRef(first)) {
                             PlaylistImageRef.read(first)?.uri
                         } else {
                             Uri.fromFile(first)
                         }
                     },
-                    watch = FolderWatchState.fromJson(info?.optJSONObject(KEY_WATCH)),
+                    watch = watch,
                     isActive = directory.name == activeId
                 )
             }
@@ -121,7 +129,7 @@ internal object SavedPlaylistLibrary {
     ): String {
         val activeImages = PlaylistModeManager.standardPlaylistDir(context)
         val activeOriginals = File(context.filesDir, PlaylistModeManager.STANDARD_ORIGINALS_DIR)
-        if (PlaylistModeManager.imageFiles(activeImages).isEmpty()) {
+        if (!watch.direct && PlaylistModeManager.imageFiles(activeImages).isEmpty()) {
             throw IOException("There is no active playlist to save")
         }
 
@@ -132,9 +140,11 @@ internal object SavedPlaylistLibrary {
         val staged = File(root(context), ".$entryId-${UUID.randomUUID()}.staged")
         try {
             FileTransactions.prepareEmptyDirectory(staged)
-            copyDirectory(activeImages, File(staged, IMAGES_DIR))
-            if (activeOriginals.isDirectory) {
-                copyDirectory(activeOriginals, File(staged, ORIGINALS_DIR))
+            if (!watch.direct) {
+                copyDirectory(activeImages, File(staged, IMAGES_DIR))
+                if (activeOriginals.isDirectory) {
+                    copyDirectory(activeOriginals, File(staged, ORIGINALS_DIR))
+                }
             }
             val resolvedName = name?.trim()?.takeIf(String::isNotEmpty)
                 ?: previousInfo?.optString(KEY_NAME)?.takeIf(String::isNotBlank)
@@ -165,7 +175,9 @@ internal object SavedPlaylistLibrary {
         // Not gated on the playlist mode: callers switch the mode flag before
         // clearing, and the standard directory only ever holds the last
         // standard playlist (single and theme applies both clear it).
-        if (PlaylistModeManager.imageFiles(PlaylistModeManager.standardPlaylistDir(context)).isEmpty()) {
+        val watch = ActiveFolderWatch.read(context)
+        if (!watch.direct &&
+            PlaylistModeManager.imageFiles(PlaylistModeManager.standardPlaylistDir(context)).isEmpty()) {
             return
         }
         try {
@@ -173,7 +185,7 @@ internal object SavedPlaylistLibrary {
                 context,
                 activeId(context),
                 name = null,
-                watch = ActiveFolderWatch.read(context)
+                watch = watch
             )
             setActiveId(context, id)
         } catch (error: Exception) {

@@ -124,6 +124,7 @@ import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
 import com.app.nosatmosphereeffect.clock.ClockDesign
 import com.app.nosatmosphereeffect.clock.ClockFaceBox
+import com.app.nosatmosphereeffect.clock.ClockDepthLayers
 import com.app.nosatmosphereeffect.clock.ClockFaceRenderer
 import com.app.nosatmosphereeffect.clock.ClockFont
 import com.app.nosatmosphereeffect.clock.ClockFontFamily
@@ -134,11 +135,13 @@ import com.app.nosatmosphereeffect.clock.ClockPlacement
 import com.app.nosatmosphereeffect.clock.ClockPreferences
 import com.app.nosatmosphereeffect.clock.ClockScene
 import com.app.nosatmosphereeffect.clock.ClockStyle
+import com.app.nosatmosphereeffect.playlist.PlaylistModeManager
 import com.app.nosatmosphereeffect.subject.SegmentationCrashGuard
 import com.app.nosatmosphereeffect.subject.SubjectMaskCoordinator
 import com.app.nosatmosphereeffect.subject.SubjectMaskDiagnostics
 import com.app.nosatmosphereeffect.image.BitmapDecoder
 import com.app.nosatmosphereeffect.ui.components.AtmoSegmentedControl
+import com.app.nosatmosphereeffect.ui.components.AtmoDropdownField
 import com.app.nosatmosphereeffect.ui.components.AtmoTextButton
 import com.app.nosatmosphereeffect.ui.components.ClockBoxOverlay
 import com.app.nosatmosphereeffect.ui.components.ClockGlassPreview
@@ -262,7 +265,10 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     }
     var style by remember {
         mutableStateOf(
-            ClockStyle.fromId(prefs.getString(AtmosphereClockPolicy.STYLE_KEY, null))
+            ClockStyle.fromId(
+                prefs.getString(AtmosphereClockPolicy.STYLE_KEY, null)
+                    ?: if (PlaylistModeManager.isPlaylistMode(context)) ClockStyle.ADAPTIVE.id else null
+            )
         )
     }
     var font by remember {
@@ -275,6 +281,15 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 AtmosphereClockPolicy.DEFAULT_DATE
             )
         )
+    }
+    var autoClockPlacement by remember {
+        mutableStateOf(prefs.getBoolean(AtmosphereClockPolicy.AUTO_CLOCK_PLACEMENT_KEY, true))
+    }
+    var autoDatePlacement by remember {
+        mutableStateOf(prefs.getBoolean(AtmosphereClockPolicy.AUTO_DATE_PLACEMENT_KEY, true))
+    }
+    var depthLayers by remember {
+        mutableStateOf(ClockDepthLayers.fromId(prefs.getString(AtmosphereClockPolicy.DEPTH_LAYERS_KEY, null)))
     }
     var animate by remember {
         mutableStateOf(
@@ -376,6 +391,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             putString(AtmosphereClockPolicy.STYLE_KEY, style.id)
             putString(AtmosphereClockPolicy.FONT_KEY, font.id)
             putBoolean(AtmosphereClockPolicy.DATE_KEY, showDate)
+            putBoolean(AtmosphereClockPolicy.AUTO_CLOCK_PLACEMENT_KEY, autoClockPlacement)
+            putBoolean(AtmosphereClockPolicy.AUTO_DATE_PLACEMENT_KEY, autoDatePlacement)
+            putString(AtmosphereClockPolicy.DEPTH_LAYERS_KEY, depthLayers.id)
             putBoolean(AtmosphereClockPolicy.ANIMATE_KEY, animate)
             putInt(
                 AtmosphereClockPolicy.COLOR_KEY,
@@ -391,7 +409,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(
         centerX, top, heightFraction, widthScale, heightScale, opacity, frost, weight, style, font,
         showDate, dateCenterX, dateTop, dateHeightFraction, dateWidthScale,
-        animate, colorPref, hourFormat
+        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers
     ) {
         delay(350)
         persist()
@@ -418,6 +436,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     val faceRenderer = remember { ClockFaceRenderer(context) }
     var faceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var faceRevision by remember { mutableIntStateOf(0) }
+    var autoPlacementPreview by remember {
+        mutableStateOf<Pair<ClockPlacement, ClockPlacement>?>(null)
+    }
     // Where the digits sit inside the face texture. The texture carries margin
     // for the digit animation and, when the date is on, room for the date
     // wherever it was placed — so the box the user drags is this content area
@@ -440,7 +461,8 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             AtmosphereClockPolicy.DEFAULT_DEPTH
         )
     }
-    val wantsScene = style.adaptsToSubject && adaptToSubject
+    val wantsScene = (style.adaptsToSubject && (adaptToSubject || depthLayers != ClockDepthLayers.FRONT)) ||
+        (style.adaptsToSubject && (autoClockPlacement || (showDate && autoDatePlacement)))
     // Bumped by "Try again", to run detection here once more.
     var detectionAttempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(wallpaperBitmap, wantsScene, detectionAttempt) {
@@ -479,12 +501,14 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // Three rectangles: the face texture, which is what the shaders place, and
     // the digits and the date inside it, which are what the user sees and
     // drags. The stored geometry describes the last two.
-    val textureBox = ClockBoxPlacement.textureBox(placement, faceContent, screenAspect)
+    val displayedPlacement = autoPlacementPreview?.first ?: placement
+    val displayedDate = autoPlacementPreview?.second ?: datePlacement
+    val textureBox = ClockBoxPlacement.textureBox(displayedPlacement, faceContent, screenAspect)
     val contentBox =
-        ClockBoxPlacement.contentBox(placement, faceContent.contentAspect, screenAspect)
-    val dateBox = ClockBoxPlacement.contentBox(datePlacement, dateAspect, screenAspect)
+        ClockBoxPlacement.contentBox(displayedPlacement, faceContent.contentAspect, screenAspect)
+    val dateBox = ClockBoxPlacement.contentBox(displayedDate, dateAspect, screenAspect)
     val activeBox = if (editingDate && showDate) dateBox else contentBox
-    val activePlacement = if (editingDate && showDate) datePlacement else placement
+    val activePlacement = if (editingDate && showDate) displayedDate else displayedPlacement
 
     // One coroutine owns the renderer, keyed on the settings that change the
     // face itself. The clock's own box is not one of them — that is shader
@@ -493,7 +517,8 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // redraw it. The loop reads the current placement on each pass rather than
     // being keyed on it: keying would restart the whole coroutine on every
     // frame of a drag.
-    LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat) {
+    LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat,
+        autoClockPlacement, autoDatePlacement, depthLayers) {
         var lastGeometry: Pair<ClockPlacement, ClockPlacement>? = null
         while (true) {
             val wantedClock = ClockPlacement(centerX, top, heightFraction, widthScale)
@@ -519,6 +544,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     faceRenderer.weight = weight
                     faceRenderer.adaptiveColors = ClockPalette.isAdaptive(colorPref)
                     faceRenderer.adaptToSubject = adaptToSubject
+                    faceRenderer.autoClockPlacement = autoClockPlacement
+                    faceRenderer.autoDatePlacement = autoDatePlacement
+                    faceRenderer.depthLayers = depthLayers
                     // The photo here is centre-cropped into the preview rather
                     // than panned, so the scene is mapped the same way.
                     faceRenderer.centerCropScene = true
@@ -538,9 +566,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 measured.second?.let { dateAspect = it }
             }
             // Asked on the worker too, so the main thread never waits on the lock.
-            val (snapshot, animating) = withContext(Dispatchers.Default) {
+            val (snapshot, animating, actualPlacement) = withContext(Dispatchers.Default) {
                 synchronized(faceRenderer) {
-                    runCatching {
+                    val rendered = runCatching {
                         // Handed over as a copy: the renderer keeps reusing its
                         // own bitmap, and the preview must never read one that is
                         // being drawn into.
@@ -548,9 +576,12 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                             nowMillis = System.currentTimeMillis(),
                             uptimeMs = SystemClock.uptimeMillis()
                         )?.copy(Bitmap.Config.ARGB_8888, false)
-                    }.getOrNull() to faceRenderer.isAnimating(SystemClock.uptimeMillis())
+                    }.getOrNull()
+                    Triple(rendered, faceRenderer.isAnimating(SystemClock.uptimeMillis()),
+                        faceRenderer.effectivePlacement to faceRenderer.effectiveDatePlacement(dateAspect))
                 }
             }
+            autoPlacementPreview = actualPlacement
             if (snapshot != null) {
                 faceBitmap = snapshot
                 faceRevision++
@@ -635,7 +666,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
         ) {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }
-        if (editing) setDate(settled) else setClock(settled)
+        if (editing) {
+            if (!autoDatePlacement) setDate(settled)
+        } else if (!autoClockPlacement) setClock(settled)
     }
 
     /** A two-finger pinch on the selected box, resolved against where it began. */
@@ -652,7 +685,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             contentAspect = if (editing) dateAspect else faceContent.contentAspect,
             screenAspect = screenAspect
         )
-        if (editing) setDate(settled) else setClock(settled)
+        if (editing) {
+            if (!autoDatePlacement) setDate(settled)
+        } else if (!autoClockPlacement) setClock(settled)
     }
 
     /** The date sized from the clock and placed above it (below, if no room). */
@@ -710,10 +745,10 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
         if (dragStart != null || containerWidthPx <= 0f) return@LaunchedEffect
         val fittedClock =
             ClockBoxPlacement.fitOnScreen(placement, faceContent.contentAspect, screenAspect)
-        if (fittedClock !== placement) setClock(fittedClock)
+        if (!autoClockPlacement && fittedClock !== placement) setClock(fittedClock)
         if (showDate) {
             val fittedDate = ClockBoxPlacement.fitOnScreen(datePlacement, dateAspect, screenAspect)
-            if (fittedDate !== datePlacement) setDate(fittedDate)
+            if (!autoDatePlacement && fittedDate !== datePlacement) setDate(fittedDate)
         }
     }
 
@@ -755,7 +790,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     null
                 },
                 centered = ClockBoxPlacement.isCentred(activePlacement),
-                showHandles = !eyedropperArmed,
+                showHandles = !eyedropperArmed && !(if (editingDate && showDate) autoDatePlacement else autoClockPlacement),
                 onBoxChange = { rect, handle, _ -> applyBox(rect, handle) },
                 onTransform = { zoom, dx, dy -> applyTransform(zoom, dx, dy) },
                 onDragStarted = { grabbedPassive ->
@@ -764,7 +799,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     // The selection follows the finger, so the chips and the
                     // hint text agree with what is actually being dragged.
                     if (target != editingDate) editingDate = target
-                    dragStart = if (draggingDate) datePlacement else placement
+                    dragStart = if (draggingDate) displayedDate else displayedPlacement
                     interacting = true
                     lastInteractionMs = System.currentTimeMillis()
                 },
@@ -918,7 +953,16 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                         editingDate = false
                     }
                 },
-                onPlaceDate = { placeDateBesideClock() },
+                onPlaceDate = {
+                    autoDatePlacement = false
+                    placeDateBesideClock()
+                },
+                autoPlacement = if (editingDate && showDate) autoDatePlacement else autoClockPlacement,
+                onAutoPlacementChange = {
+                    if (editingDate && showDate) autoDatePlacement = it else autoClockPlacement = it
+                },
+                depthLayers = depthLayers,
+                onDepthLayersChange = { depthLayers = it },
                 onCentre = { centreSelected() },
                 onResetSize = { resetSelectedSize() },
                 animate = animate,
@@ -949,6 +993,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 },
                 onResetAll = {
                     colorPref = AtmosphereClockPolicy.DEFAULT_COLOR
+                    autoClockPlacement = true
+                    autoDatePlacement = true
+                    depthLayers = ClockDepthLayers.FRONT
                     setClock(AtmosphereClockPolicy.DEFAULT_PLACEMENT)
                     opacity = AtmosphereClockPolicy.DEFAULT_OPACITY
                     frost = AtmosphereClockPolicy.DEFAULT_FROST
@@ -1003,6 +1050,10 @@ private fun ClockPanel(
     showDate: Boolean,
     onShowDateChange: (Boolean) -> Unit,
     onPlaceDate: () -> Unit,
+    autoPlacement: Boolean,
+    onAutoPlacementChange: (Boolean) -> Unit,
+    depthLayers: ClockDepthLayers,
+    onDepthLayersChange: (ClockDepthLayers) -> Unit,
     onCentre: () -> Unit,
     onResetSize: () -> Unit,
     animate: Boolean,
@@ -1099,6 +1150,10 @@ private fun ClockPanel(
                         onWeightChange = onWeightChange,
                         onCentre = onCentre,
                         onResetSize = onResetSize,
+                        autoPlacement = autoPlacement,
+                        onAutoPlacementChange = onAutoPlacementChange,
+                        depthLayers = depthLayers,
+                        onDepthLayersChange = onDepthLayersChange,
                         showDate = showDate,
                         onPlaceDate = onPlaceDate
                     )
@@ -1333,6 +1388,10 @@ private fun AdjustTab(
     onWeightChange: (Float) -> Unit,
     onCentre: () -> Unit,
     onResetSize: () -> Unit,
+    autoPlacement: Boolean,
+    onAutoPlacementChange: (Boolean) -> Unit,
+    depthLayers: ClockDepthLayers,
+    onDepthLayersChange: (ClockDepthLayers) -> Unit,
     showDate: Boolean,
     onPlaceDate: () -> Unit
 ) {
@@ -1344,7 +1403,13 @@ private fun AdjustTab(
         style = MaterialTheme.typography.labelMedium
     )
     Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    SettingSwitchRow(
+        title = stringResource(if (editingDate) R.string.clock_auto_date else R.string.clock_auto_position),
+        checked = autoPlacement,
+        onCheckedChange = onAutoPlacementChange,
+        subtitle = stringResource(if (editingDate) R.string.clock_auto_date_hint else R.string.clock_auto_position_hint)
+    )
+    if (!autoPlacement) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionChip(icon = Icons.Rounded.AlignHorizontalCenter, label = stringResource(R.string.clock_centre), onClick = onCentre)
         ActionChip(
             icon = Icons.Rounded.RestartAlt,
@@ -1358,6 +1423,22 @@ private fun AdjustTab(
                 onClick = onPlaceDate
             )
         }
+    }
+    if (selected.adaptsToSubject && !editingDate) {
+        Spacer(Modifier.height(10.dp))
+        AtmoDropdownField(
+            label = stringResource(R.string.clock_depth_layers),
+            options = listOf(
+                stringResource(R.string.clock_depth_front),
+                stringResource(R.string.clock_depth_auto),
+                stringResource(R.string.clock_depth_hours_behind),
+                stringResource(R.string.clock_depth_minutes_behind),
+                stringResource(R.string.clock_depth_both_behind)
+            ),
+            selectedIndex = depthLayers.ordinal,
+            onSelected = { onDepthLayersChange(ClockDepthLayers.entries[it]) },
+            helper = stringResource(R.string.clock_depth_layers_hint)
+        )
     }
     Spacer(Modifier.height(12.dp))
     LabelledSlider(label = stringResource(R.string.clock_opacity), value = opacity, valueRange = 0f..1f, onValueChange = onOpacityChange)

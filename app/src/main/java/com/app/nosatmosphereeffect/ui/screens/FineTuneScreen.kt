@@ -141,6 +141,7 @@ data class AdvancedConfig(
     val halftoneBackgroundOnly: Boolean,
     val subjectSegmentationEnabled: Boolean,
     val scrollEnabled: Boolean,
+    val doubleTapToChangeImage: Boolean,
     val rendererPreference: GraphicsBackendPreference
 )
 
@@ -177,6 +178,7 @@ data class AdvancedResult(
     val subjectSegmentationEnabled: Boolean,
     val rotationIndex: Int,
     val scrollEnabled: Boolean,
+    val doubleTapToChangeImage: Boolean,
     val rendererPreference: GraphicsBackendPreference
 )
 
@@ -247,6 +249,7 @@ fun FineTuneScreen(
     var noiseScale by remember { mutableStateOf(config.noiseScale) }
     var noiseStrength by remember { mutableStateOf(config.noiseStrength) }
     var scrollEnabled by remember { mutableStateOf(config.scrollEnabled) }
+    var doubleTapToChangeImage by remember { mutableStateOf(config.doubleTapToChangeImage) }
     var rendererPreference by remember { mutableStateOf(config.rendererPreference) }
     var infoDialog by remember { mutableStateOf<InfoDialog?>(null) }
 
@@ -325,6 +328,7 @@ fun FineTuneScreen(
         subjectSegmentationEnabled = subjectSegmentationEnabled,
         rotationIndex = rotationIndex,
         scrollEnabled = scrollEnabled,
+        doubleTapToChangeImage = doubleTapToChangeImage,
         rendererPreference = rendererPreference
     )
 
@@ -477,6 +481,8 @@ fun FineTuneScreen(
                         onBlurStrengthChange = { blurStrength = it },
                         scrollEnabled = scrollEnabled,
                         onScrollEnabledChange = { scrollEnabled = it },
+                        doubleTapToChangeImage = doubleTapToChangeImage,
+                        onDoubleTapToChangeImageChange = { doubleTapToChangeImage = it },
                         rendererPreference = rendererPreference,
                         onRendererPreferenceChange = { rendererPreference = it },
                         rotationIndex = rotationIndex,
@@ -561,7 +567,7 @@ private fun EffectSettings(
     ) null else stringResource(R.string.model_required)
     val needsSubjectModel = config.showGlass || config.showAtmosphereGlassToggle ||
         config.showHalftone || config.showCanvasSketch ||
-        (config.showClockToggle && !config.isPlaylistMode)
+        config.showClockToggle
     SettingsScroll {
         // One place for the model, above everything that needs it, rather than
         // inside whichever setting happens to be expanded.
@@ -674,7 +680,7 @@ private fun EffectSettings(
                         // GlassEffectPolicy.clockForcesBackgroundOnly does the
                         // same for the wallpaper itself.
                         val clockKeepsSubjectClear = config.showClockToggle &&
-                            !config.isPlaylistMode && clockEnabled && clockDepthEnabled
+                            clockEnabled && clockDepthEnabled
                         SubjectIsolationSetting(
                             title = stringResource(R.string.common_background_only),
                             checked = glassBackgroundOnly,
@@ -698,17 +704,7 @@ private fun EffectSettings(
             }
         }
 
-        if (config.showClockToggle && config.isPlaylistMode) {
-            SettingsGroup(stringResource(R.string.clock_group)) {
-                Text(
-                    stringResource(R.string.clock_playlist_only_single),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = GroupTextInset
-                )
-            }
-        }
-
-        if (config.showClockToggle && !config.isPlaylistMode) {
+        if (config.showClockToggle) {
             var showClockHelp by remember { mutableStateOf(false) }
             if (showClockHelp) {
                 LockScreenClockHelpSheet(onDismiss = { showClockHelp = false })
@@ -773,7 +769,7 @@ private fun EffectSettings(
                     // the same switch means something else there: whether it
                     // fits itself around the subject at all.
                     val context = LocalContext.current
-                    val adaptiveStyle = rememberClockStyleIsAdaptive()
+                    val adaptiveStyle = rememberClockStyleIsAdaptive(config.isPlaylistMode)
                     SettingSwitchRow(
                         title = stringResource(if (adaptiveStyle) R.string.clock_adapt else R.string.clock_depth),
                         checked = clockDepthEnabled,
@@ -1204,6 +1200,8 @@ private fun DisplaySettings(
     onBlurStrengthChange: (Float) -> Unit,
     scrollEnabled: Boolean,
     onScrollEnabledChange: (Boolean) -> Unit,
+    doubleTapToChangeImage: Boolean,
+    onDoubleTapToChangeImageChange: (Boolean) -> Unit,
     rendererPreference: GraphicsBackendPreference,
     onRendererPreferenceChange: (GraphicsBackendPreference) -> Unit,
     rotationIndex: Int,
@@ -1292,6 +1290,13 @@ private fun DisplaySettings(
         }
         if (config.isPlaylistMode) {
             SettingsGroup(stringResource(R.string.display_playlist_group)) {
+                SettingSwitchRow(
+                    title = stringResource(R.string.display_double_tap_change),
+                    subtitle = stringResource(R.string.display_double_tap_change_hint),
+                    checked = doubleTapToChangeImage,
+                    onCheckedChange = onDoubleTapToChangeImageChange
+                )
+                Spacer(Modifier.height(12.dp))
                 AtmoDropdownField(
                     label = stringResource(R.string.display_rotation),
                     options = config.rotationOptions,
@@ -1347,14 +1352,16 @@ private val GroupTextInset = Modifier.padding(horizontal = 10.dp)
 
 /** Whether the chosen clock face is the Adaptive one, re-read on every resume. */
 @Composable
-private fun rememberClockStyleIsAdaptive(): Boolean {
+private fun rememberClockStyleIsAdaptive(playlistMode: Boolean): Boolean {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    fun read(): Boolean = ClockStyle.fromId(
-        context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+    fun read(): Boolean {
+        val stored = context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
             .getString(AtmosphereClockPolicy.STYLE_KEY, null)
-    ).adaptsToSubject
-    var adaptive by remember { mutableStateOf(read()) }
+        return ClockStyle.fromId(stored ?: if (playlistMode) ClockStyle.ADAPTIVE.id else null)
+            .adaptsToSubject
+    }
+    var adaptive by remember(playlistMode) { mutableStateOf(read()) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) adaptive = read()
