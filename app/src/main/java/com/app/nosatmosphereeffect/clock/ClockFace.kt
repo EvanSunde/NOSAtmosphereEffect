@@ -424,7 +424,11 @@ class ClockFaceRenderer(private val context: Context) {
             if (field != opaque) {
                 field = opaque
                 adaptiveFace.color = opaque
-                invalidate()
+                // A new colour only needs the next frame redrawn. invalidate()
+                // would also reset the Adaptive fit and cancel the arrival and
+                // digit animations, so the clock snapped every time the Auto
+                // colour resolved after a playlist image change.
+                lastRenderedKey = Long.MIN_VALUE
             }
         }
 
@@ -825,11 +829,15 @@ class ClockFaceRenderer(private val context: Context) {
         val timeChanged = key != lastRenderedKey
         val animating = isAnimating(uptimeMs)
         if (!timeChanged && !animating && bitmap != null) return null
-        // Split depth adds a mask lookup to active glyph pixels. Cap those
-        // animation uploads at about 30 fps, but apply new geometry immediately.
-        val interval = if (isAdaptive && depthLayers != ClockDepthLayers.FRONT && minimumIntervalMs > 0L) {
-            maxOf(32L, minimumIntervalMs)
-        } else if (isAdaptive) 0L else minimumIntervalMs
+        // The Adaptive face is rasterised on the CPU (a distance evaluation
+        // per pixel) and re-uploaded whole, roughly 10-15 ms a frame on a
+        // mid-range phone. Uncapped, that ran at the display's refresh rate
+        // for the whole arrival and every refit and dropped the effect's own
+        // frames with it. Cap its animation frames at about 30 fps like the
+        // other faces; a time change or placement change still draws at once.
+        val interval = if (isAdaptive && minimumIntervalMs > 0L) {
+            maxOf(ADAPTIVE_MIN_INTERVAL_MS, minimumIntervalMs)
+        } else minimumIntervalMs
         if (
             !timeChanged &&
             bitmap != null &&
@@ -933,6 +941,18 @@ class ClockFaceRenderer(private val context: Context) {
 
     /** Re-reads the system 12/24-hour setting; call on a config change. */
     fun refreshFormat() {
+        // Called on every minute tick and on TIME/TIMEZONE_CHANGED. The
+        // calendar and the date formatter each captured the zone they were
+        // created in, so without this a timezone change kept showing the old
+        // zone's time until the engine was recreated.
+        val zone = java.util.TimeZone.getDefault()
+        if (calendar.timeZone.id != zone.id) {
+            calendar.timeZone = zone
+            dateFormatter = null
+            dateFormatterLocale = null
+            lastRenderedKey = Long.MIN_VALUE
+            if (showDate) invalidateDateLayout()
+        }
         val updated = DateFormat.is24HourFormat(context)
         if (updated != systemIs24Hour) {
             systemIs24Hour = updated
@@ -1850,6 +1870,8 @@ class ClockFaceRenderer(private val context: Context) {
         const val STACK_GAP_EM = 0.24f
         /** How many frames a face may fail to finish before it is accepted. */
         const val MAX_INCOMPLETE_RETRIES = 4
+        /** Floor on the Adaptive face's animation frame interval (~30 fps). */
+        const val ADAPTIVE_MIN_INTERVAL_MS = 33L
 
         /** The separator's size relative to a digit's. */
         const val STACK_SEPARATOR_SCALE = 0.62f

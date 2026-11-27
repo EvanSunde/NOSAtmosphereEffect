@@ -368,10 +368,13 @@ internal object AdaptiveClockGlyphs {
         }
 
         class Builder {
-            private val lines = ArrayList<Float>(28)
-            private val arcs = ArrayList<Float>(30)
-            private val lineBounds = ArrayList<Float>(28)
-            private val arcBounds = ArrayList<Float>(24)
+            // Primitive buffers: a skeleton is rebuilt for every glyph on every
+            // animation frame, and boxed ArrayList<Float> made that a few
+            // thousand allocations per frame for the GC to chase.
+            private val lines = SkeletonFloatBuffer(48)
+            private val arcs = SkeletonFloatBuffer(40)
+            private val lineBounds = SkeletonFloatBuffer(48)
+            private val arcBounds = SkeletonFloatBuffer(32)
             private var minX = Float.MAX_VALUE
             private var minY = Float.MAX_VALUE
             private var maxX = -Float.MAX_VALUE
@@ -527,4 +530,17 @@ internal object AdaptiveClockGlyphs {
             }
         }
     }
+}
+
+/** A growable FloatArray: ArrayList<Float> without boxing every value. */
+private class SkeletonFloatBuffer(initialCapacity: Int) {
+    private var data = FloatArray(initialCapacity)
+    private var size = 0
+
+    operator fun plusAssign(value: Float) {
+        if (size == data.size) data = data.copyOf(data.size * 2)
+        data[size++] = value
+    }
+
+    fun toFloatArray(): FloatArray = data.copyOf(size)
 }

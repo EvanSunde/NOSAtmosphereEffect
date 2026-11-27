@@ -428,7 +428,19 @@ internal class ClockGlyphAtlas private constructor(
     }
 
     companion object {
-        private val shared = HashMap<Pair<ClockStyle, ClockFont>, ClockGlyphAtlas>()
+        /**
+         * Most recently used atlases, bounded. Each holds 1-2 MB of fields, and
+         * every font tried in the editor used to pin two of them for the life
+         * of the process — the same process as the wallpaper. An evicted atlas
+         * stays alive for as long as a renderer still references it; it just
+         * stops being shared.
+         */
+        private const val MAX_SHARED_ATLASES = 6
+        private val shared = object : LinkedHashMap<Pair<ClockStyle, ClockFont>, ClockGlyphAtlas>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<Pair<ClockStyle, ClockFont>, ClockGlyphAtlas>?
+            ): Boolean = size > MAX_SHARED_ATLASES
+        }
 
         /**
          * The atlas for [style], built once for the whole process.

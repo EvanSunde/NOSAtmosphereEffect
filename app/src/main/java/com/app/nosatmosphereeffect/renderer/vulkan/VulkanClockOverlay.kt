@@ -164,8 +164,12 @@ internal class VulkanClockOverlay(
         }
         if (pendingFormatRefresh) {
             pendingFormatRefresh = false
+            // Not uploader.reset(): this runs on every minute tick, and a reset
+            // invalidates the face, which snapped the Adaptive fit, cancelled
+            // an arrival spanning the minute and could drop the face for a
+            // frame. refreshFormat() relayouts only when 12/24h or the zone
+            // actually changed; the new minute redraws through the time key.
             uploader.refreshClockFormatPreference()
-            uploader.reset()
         }
         uploader.scrollOffsetX = scrollOffsetX
         uploader.scrollWindowX = scrollWindowX
