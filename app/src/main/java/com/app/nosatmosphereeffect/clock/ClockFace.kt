@@ -520,6 +520,63 @@ class ClockFaceRenderer(private val context: Context) {
 
     val effectivePlacement: ClockPlacement get() = clockPlacementFor(currentContentAspect)
 
+    // Auto placement glides instead of jumping. Only the rectangle the shader
+    // samples moves (a uniform), so easing costs no redraw or upload; the face
+    // itself is still fitted for the target position at once.
+    private var easeFrom: ClockPlacement? = null
+    private var easeTo: ClockPlacement? = null
+    private var easeStartUptimeMs: Long = NO_TRANSITION
+
+    /**
+     * Where the renderers should draw the clock at [uptimeMs]: the
+     * [effectivePlacement], eased over [PLACEMENT_EASE_MS] whenever auto
+     * placement moves it (a new playlist image, a mask arriving, a home-screen
+     * scroll). Manual placement is returned as is.
+     */
+    fun displayedPlacement(uptimeMs: Long): ClockPlacement {
+        val target = effectivePlacement
+        val previous = easeTo
+        if (!autoClockPlacement || previous == null) {
+            easeTo = target
+            easeFrom = null
+            easeStartUptimeMs = NO_TRANSITION
+            return target
+        }
+        if (target != previous) {
+            easeFrom = easedPlacement(uptimeMs)
+            easeTo = target
+            easeStartUptimeMs = uptimeMs
+        }
+        return easedPlacement(uptimeMs)
+    }
+
+    /** True while [displayedPlacement] is still gliding; renderers keep asking for frames. */
+    fun isEasingPlacement(uptimeMs: Long): Boolean =
+        easeStartUptimeMs != NO_TRANSITION &&
+            uptimeMs - easeStartUptimeMs <= PLACEMENT_EASE_MS + PLACEMENT_EASE_SETTLE_MS
+
+    private fun easedPlacement(uptimeMs: Long): ClockPlacement {
+        val to = easeTo ?: return effectivePlacement
+        val from = easeFrom
+        if (from == null || easeStartUptimeMs == NO_TRANSITION) return to
+        val t = ((uptimeMs - easeStartUptimeMs).toFloat() / PLACEMENT_EASE_MS).coerceIn(0f, 1f)
+        if (t >= 1f) {
+            easeFrom = null
+            easeStartUptimeMs = NO_TRANSITION
+            return to
+        }
+        // Ease-out cubic: leaves at speed, settles gently.
+        val inverse = 1f - t
+        val e = 1f - inverse * inverse * inverse
+        fun mix(a: Float, b: Float) = a + (b - a) * e
+        return ClockPlacement(
+            centerX = mix(from.centerX, to.centerX),
+            top = mix(from.top, to.top),
+            height = mix(from.height, to.height),
+            widthScale = mix(from.widthScale, to.widthScale)
+        )
+    }
+
     private fun clockPlacementFor(contentAspect: Float): ClockPlacement {
         val reserveDate = showDate && autoDatePlacement
         val scene = if (autoClockPlacement) sceneSource.scene else null
@@ -1872,6 +1929,10 @@ class ClockFaceRenderer(private val context: Context) {
         const val MAX_INCOMPLETE_RETRIES = 4
         /** Floor on the Adaptive face's animation frame interval (~30 fps). */
         const val ADAPTIVE_MIN_INTERVAL_MS = 33L
+        /** How long an auto-placement move glides. */
+        const val PLACEMENT_EASE_MS = 420L
+        /** Frames still requested after the glide, so its end state is drawn. */
+        const val PLACEMENT_EASE_SETTLE_MS = 50L
 
         /** The separator's size relative to a digit's. */
         const val STACK_SEPARATOR_SCALE = 0.62f

@@ -69,7 +69,8 @@ class ClockTextureProvider(context: Context) {
     val faceBox: ClockFaceBox
         get() = face.faceBox
     val effectivePlacement: ClockPlacement
-        get() = face.effectivePlacement
+        // Eased when auto placement moves; see ClockFaceRenderer.displayedPlacement.
+        get() = face.displayedPlacement(SystemClock.uptimeMillis())
     var animateDigits: Boolean
         get() = face.animateDigits
         set(value) { face.animateDigits = value }
@@ -137,7 +138,10 @@ class ClockTextureProvider(context: Context) {
      * ask for another frame. Without this the animation would only advance
      * when something else happened to trigger a draw.
      */
-    fun isAnimating(): Boolean = face.isAnimating(SystemClock.uptimeMillis())
+    fun isAnimating(): Boolean {
+        val uptime = SystemClock.uptimeMillis()
+        return face.isAnimating(uptime) || face.isEasingPlacement(uptime)
+    }
 
     /**
      * Starts the entry animation. Called when the wallpaper engine becomes

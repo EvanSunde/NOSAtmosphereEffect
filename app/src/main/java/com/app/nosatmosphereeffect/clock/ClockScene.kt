@@ -258,8 +258,19 @@ interface ClockSceneSink {
  * an immutable scene.
  */
 class ClockSceneSource : ClockSceneSink {
-    @Volatile var scene: ClockScene? = null
-        private set
+    /**
+     * The scene the face measures against. While a new image's subject is
+     * still being segmented this keeps returning the previous image's scene
+     * (see [onSceneImage]); a pending scene that has waited longer than
+     * [PENDING_TIMEOUT_MS] is promoted on read so it can never stick.
+     */
+    val scene: ClockScene?
+        get() {
+            if (pending != null) promoteStalePending()
+            return published
+        }
+
+    @Volatile private var published: ClockScene? = null
 
     /** Bumped whenever [scene] changes, so the face knows to re-measure. */
     @Volatile var revision: Int = 0
@@ -267,23 +278,38 @@ class ClockSceneSource : ClockSceneSink {
 
     @Volatile private var generation: Long = Long.MIN_VALUE
 
+    /** The new image's scene, held back until its subject is known. */
+    @Volatile private var pending: ClockScene? = null
+    private var pendingSinceMs: Long = 0L
+
     override fun onSceneImage(generation: Long, image: Bitmap) {
         val built = ClockScene.fromWallpaper(image) ?: return
         synchronized(this) {
             this.generation = generation
-            scene = built
-            revision++
+            if (published?.subjectKnown == true) {
+                // Publishing the bare image here made the clock lay itself out
+                // as if nobody were in the photo for the ~100-300 ms until the
+                // mask arrived (default spot, shortest digits), then jump
+                // again. Keep the last fitted layout until the subject is in.
+                pending = built
+                pendingSinceMs = android.os.SystemClock.uptimeMillis()
+            } else {
+                pending = null
+                published = built
+                revision++
+            }
         }
     }
 
     override fun onSceneMask(generation: Long, mask: Bitmap?) {
-        val base = scene ?: return
+        val base = synchronized(this) { pending ?: published } ?: return
         if (generation != this.generation) return
         val (grid, width, height) = ClockScene.subjectGrid(mask)
         synchronized(this) {
             // The image may have moved on while the grid was being built.
-            if (generation != this.generation || scene !== base) return
-            scene = base.withSubject(grid, width, height)
+            if (generation != this.generation || (pending ?: published) !== base) return
+            pending = null
+            published = base.withSubject(grid, width, height)
             revision++
         }
     }
@@ -292,8 +318,24 @@ class ClockSceneSource : ClockSceneSink {
     fun set(scene: ClockScene?) {
         synchronized(this) {
             generation = Long.MIN_VALUE
-            this.scene = scene
+            pending = null
+            published = scene
             revision++
         }
+    }
+
+    private fun promoteStalePending() {
+        synchronized(this) {
+            val waiting = pending ?: return
+            if (android.os.SystemClock.uptimeMillis() - pendingSinceMs < PENDING_TIMEOUT_MS) return
+            pending = null
+            published = waiting
+            revision++
+        }
+    }
+
+    private companion object {
+        /** Longest a new image waits for its mask before it is shown bare. */
+        const val PENDING_TIMEOUT_MS = 2_000L
     }
 }
