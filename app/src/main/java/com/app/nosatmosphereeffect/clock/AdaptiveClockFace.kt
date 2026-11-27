@@ -367,10 +367,20 @@ internal class AdaptiveClockFace {
             // before the new one has finished growing out of its own, so
             // the two never read as one shape printed over the other.
             val leaving = (eased / MORPH_OUT).coerceIn(0f, 1f)
-            val arriving = 1f - ((eased - MORPH_IN_START) / (1f - MORPH_IN_START)).coerceIn(0f, 1f)
-            paintGlyph(pixels, stride, rows, old, left, top, depth, unitPx, height, stroke,
+            val growth = ((eased - MORPH_IN_START) / (1f - MORPH_IN_START)).coerceIn(0f, 1f)
+            val arriving = 1f - growth
+            // Squash and stretch: the old digit sinks towards its natural
+            // height as it thins, and the new one springs out of that
+            // compressed height, overshoots a little and settles. Only the
+            // straight strokes change length, so this is the same skeleton
+            // drawn at another height: no extra cost per frame.
+            val stretch = (height - AdaptiveClockGlyphs.MIN_HEIGHT).coerceAtLeast(0f)
+            val oldHeight = height - stretch * MORPH_SQUASH * smooth(leaving)
+            val newHeight = AdaptiveClockGlyphs.MIN_HEIGHT +
+                stretch * ((1f - MORPH_SQUASH) + MORPH_SQUASH * springOut(growth))
+            paintGlyph(pixels, stride, rows, old, left, top, depth, unitPx, oldHeight, stroke,
                 erosion = leaving, colorAt = colorAt, contour = contour, laneLength = laneLength, mask = mask, maskX = maskX, maskY = maskY)
-            paintGlyph(pixels, stride, rows, character, left, top, depth, unitPx, height, stroke,
+            paintGlyph(pixels, stride, rows, character, left, top, depth, unitPx, newHeight, stroke,
                 erosion = arriving, colorAt = colorAt, contour = contour, laneLength = laneLength, mask = mask, maskX = maskX, maskY = maskY)
         } else {
             paintGlyph(pixels, stride, rows, character, left, top, depth, unitPx, height, stroke,
@@ -719,6 +729,17 @@ internal class AdaptiveClockFace {
 
     private fun quantize(value: Float): Int = (value * 512f).roundToInt()
 
+    /**
+     * A damped spring from 0 to 1 over [t] 0..1, closed form so it depends
+     * only on elapsed time and not on how many frames were drawn: peaks about
+     * 8% over near the middle and is settled (within 0.3%) by the end.
+     */
+    private fun springOut(t: Float): Float {
+        val k = t.coerceIn(0f, 1f)
+        if (k >= 1f) return 1f
+        return 1f - kotlin.math.exp(-5.5f * k) * kotlin.math.cos(6.2f * k)
+    }
+
     private fun smooth(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
@@ -791,6 +812,8 @@ internal class AdaptiveClockFace {
         private const val MORPH_OUT = 0.55f
         /** Where in a digit change the new digit starts growing. */
         private const val MORPH_IN_START = 0.3f
+        /** How much of a digit's stretch a change squashes away, 0..1. */
+        private const val MORPH_SQUASH = 0.7f
 
         private const val NO_ENTRY = Long.MIN_VALUE
         private const val SCROLL_STEPS = 24f
