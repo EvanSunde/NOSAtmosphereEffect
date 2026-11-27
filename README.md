@@ -300,6 +300,36 @@ F-Droid should select both `v33` and `fdroid` in its build metadata.
 git clone https://github.com/saad-khan-rind/NOSAtmosphereEffect.git
 ```
 
+## Fork: optimized build and CI
+
+This fork carries the optimized build (see [BUILD-OPTIMIZED.md](BUILD-OPTIMIZED.md)) on top of upstream. Its APKs use the `.optimized` package, so they install next to the upstream app.
+
+* **`dev`:** everyday work. Every push runs the unit tests and builds the Android 13+ optimized APK (**Dev Build** workflow). Download it from the run's *Artifacts* to try it on a phone. Nothing is published.
+* **`main`:** merging `dev` into `main` runs **Android Release**. It runs the tests, builds the Android 13+ ML Kit and FOSS optimized APKs, signs them, and publishes a GitHub release tagged `v<versionName>-opt.r<run>`.
+* **`legacy-7.1.8-playlist`:** the earlier 7.1.8-based version, kept for reference.
+
+To pick up upstream changes: `git fetch origin && git merge origin/master` on `dev`.
+
+### Release signing
+
+Release builds must be signed with the key your installed builds use, or Android refuses the update. Add these repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `SIGNING_KEY` | The keystore, base64-encoded |
+| `KEY_STORE_PASSWORD` | Keystore password |
+| `ALIAS` | Key alias (`androiddebugkey` for the optimized key) |
+| `KEY_PASSWORD` | Key password |
+
+```bash
+base64 -w0 AtmoEngine-optimized-signing.keystore | gh secret set SIGNING_KEY -R EvanSunde/NOSAtmosphereEffect
+gh secret set ALIAS -R EvanSunde/NOSAtmosphereEffect --body androiddebugkey
+gh secret set KEY_STORE_PASSWORD -R EvanSunde/NOSAtmosphereEffect
+gh secret set KEY_PASSWORD -R EvanSunde/NOSAtmosphereEffect
+```
+
+Keystore files are git-ignored. Never commit one.
+
 ## Author
 
 **Saad Ullah Khan**

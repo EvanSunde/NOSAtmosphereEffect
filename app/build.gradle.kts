@@ -112,7 +112,13 @@ android {
         create("optimized") {
             initWith(getByName("release"))
             applicationIdSuffix = ".optimized"
-            signingConfig = signingConfigs.getByName("debug")
+            // CI restores the optimized keystore (the debug-type key the
+            // installed builds were signed with) into keystores/release-key.jks
+            // and passes its passwords; local builds without it fall back to
+            // this machine's debug key.
+            val hasOptimizedKey = file("keystores/release-key.jks").exists() &&
+                (System.getenv("KEY_STORE_PASSWORD") ?: localProperties.getProperty("KEY_STORE_PASSWORD")) != null
+            signingConfig = signingConfigs.getByName(if (hasOptimizedKey) "release" else "debug")
             ndk {
                 debugSymbolLevel = "NONE"
             }

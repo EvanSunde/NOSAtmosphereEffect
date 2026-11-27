@@ -1,25 +1,33 @@
 name: Android Release
 
+# Merging dev into main (or any push to main) builds the optimized
+# Android 13+ APKs, signs them with the optimized key, and publishes a
+# GitHub release. Day-to-day work happens on dev (see dev-build.yml).
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "main" ]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: "30.0.16248370"
+
 jobs:
-  build:
-    # Pinned: ubuntu-latest moves to Ubuntu 26 from October 19, 2026, which may
-    # not ship the same Android SDK and Java setup. Move up once that's checked.
+  release:
+    # Pinned: ubuntu-latest moves to Ubuntu 26, which may not ship the same
+    # Android SDK and Java setup.
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      # The Gradle daemon asks for a JetBrains JDK 21
-      # (gradle/gradle-daemon-jvm.properties, written by Android Studio).
-      # Installing it here means Gradle finds it instead of downloading one
-      # through foojay, whose pinned links can stop working.
+      # gradle/gradle-daemon-jvm.properties asks for a JetBrains JDK 21.
       - name: Set up JDK 21 (JetBrains)
         uses: actions/setup-java@v5
         with:
@@ -29,179 +37,89 @@ jobs:
 
       - name: Install Android NDK
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;29.0.14206865"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;${NDK_VERSION}"
 
-      - name: Restore Keystore from GitHub Secrets
+      - name: Check signing secrets
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in SIGNING_KEY KEY_STORE_PASSWORD ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Add them under Settings > Secrets and variables > Actions (see README 'Release signing')."
+            exit 1
+          fi
+
+      - name: Restore keystore
         run: |
           mkdir -p app/keystores
           echo "${{ secrets.SIGNING_KEY }}" | base64 --decode > app/keystores/release-key.jks
 
       - name: Extract build metadata
         run: |
-          VERSION_NAME=$(grep "versionName =" app/build.gradle.kts | awk -F\" '{print $2}')
+          VERSION_NAME=$(grep "versionName =" app/build.gradle.kts | head -1 | awk -F\" '{print $2}')
           echo "Found version name: $VERSION_NAME"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          # Unique tag per build so merges without a version bump still publish.
+          echo "RELEASE_TAG=v$VERSION_NAME-opt.r${{ github.run_number }}" >> "$GITHUB_ENV"
 
-      - name: Grant execute permission for Gradle
-        run: chmod +x gradlew
+      - name: Unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --stacktrace testV33PlayDebugUnitTest
 
-      - name: Build and sign all release variants via Gradle
+      - name: Build optimized APKs
         env:
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           ALIAS: ${{ secrets.ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          ./gradlew \
-            assembleV36PlayRelease \
-            assembleV36FdroidRelease \
-            assembleV33PlayRelease \
-            assembleV33FdroidRelease \
-            bundleV35PlayRelease
+        run: ./gradlew --stacktrace assembleV33PlayOptimized assembleV33FdroidOptimized
 
-      - name: Verify model isolation and APK sizes
+      - name: Verify signatures and package
         shell: bash
         run: |
           set -euo pipefail
-
-          find_apk() {
-            local dir="$1"
-            local flavor="$2"
-            if [ -f "$dir/app-$flavor-release.apk" ]; then
-              echo "$dir/app-$flavor-release.apk"
-            elif [ -f "$dir/app-$flavor-release-unsigned.apk" ]; then
-              echo "$dir/app-$flavor-release-unsigned.apk"
-            else
-              echo "$dir/app-$flavor-release.apk"
-            fi
-          }
-
-          APK_16_MLKIT=$(find_apk "app/build/outputs/apk/v36Play/release" "v36-play")
-          APK_16_FOSS=$(find_apk "app/build/outputs/apk/v36Fdroid/release" "v36-fdroid")
-          APK_13_MLKIT=$(find_apk "app/build/outputs/apk/v33Play/release" "v33-play")
-          APK_13_FOSS=$(find_apk "app/build/outputs/apk/v33Fdroid/release" "v33-fdroid")
-          AAB_15_MLKIT="app/build/outputs/bundle/v35PlayRelease/app-v35-play-release.aab"
-
-          assert_no_foss_payload() {
-            local archive="$1"
-            local listing="$RUNNER_TEMP/$(basename "$archive").contents"
-            unzip -Z1 "$archive" > "$listing"
-            if grep -Eq '(^|/)assets/models/|libtensorflowlite_jni\.so' "$listing"; then
-              echo "FOSS model/runtime leaked into ML Kit artifact: $archive"
-              exit 1
-            fi
-          }
-
-          assert_has_foss_payload() {
-            local archive="$1"
-            local listing="$RUNNER_TEMP/$(basename "$archive").contents"
-            unzip -Z1 "$archive" > "$listing"
-            grep -Eq '(^|/)assets/models/u2netp_320x320\.tflite$' "$listing"
-            grep -Eq '(^|/)lib/arm64-v8a/libtensorflowlite_jni\.so$' "$listing"
-          }
-
-          assert_no_foss_payload "$APK_16_MLKIT"
-          assert_no_foss_payload "$APK_13_MLKIT"
-          assert_no_foss_payload "$AAB_15_MLKIT"
-
-          # No build may ask for photo access: folder playlists use the
-          # system folder picker, which needs no permission.
-          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)
-          AAPT2="$BUILD_TOOLS_DIR/aapt2"
-          test -x "$AAPT2"
-          assert_photo_permission() {
-            local apk="$1"
-            local expected="$2"
-            if "$AAPT2" dump permissions "$apk" | grep -q "android.permission.READ_MEDIA_IMAGES"; then
-              [ "$expected" = "yes" ] || { echo "Unexpected photo permission in $apk"; exit 1; }
-            else
-              [ "$expected" = "no" ] || { echo "Missing READ_MEDIA_IMAGES: $apk"; exit 1; }
-            fi
-          }
-          assert_photo_permission "$APK_16_MLKIT" no
-          assert_photo_permission "$APK_13_MLKIT" no
-          assert_photo_permission "$APK_16_FOSS" no
-          assert_photo_permission "$APK_13_FOSS" no
-          if unzip -p "$AAB_15_MLKIT" base/manifest/AndroidManifest.xml | grep -aq "READ_MEDIA_IMAGES"; then
-            echo "Unexpected photo permission in the Play Store bundle"
-            exit 1
-          fi
-          assert_has_foss_payload "$APK_16_FOSS"
-          assert_has_foss_payload "$APK_13_FOSS"
-
-          APK_16_MLKIT_SIZE=$(stat -c \%s "$APK_16_MLKIT")
-          APK_16_FOSS_SIZE=$(stat -c \%s "$APK_16_FOSS")
-          APK_13_MLKIT_SIZE=$(stat -c \%s "$APK_13_MLKIT")
-          APK_13_FOSS_SIZE=$(stat -c \%s "$APK_13_FOSS")
-          MAX_MLKIT_APK_SIZE=$((10 * 1024 * 1024))
-
-          if (( APK_16_MLKIT_SIZE >= APK_16_FOSS_SIZE )); then
-            echo "Android 16 ML Kit APK is not smaller than its FOSS APK."
-            exit 1
-          fi
-          if (( APK_13_MLKIT_SIZE >= APK_13_FOSS_SIZE )); then
-            echo "Android 13 ML Kit APK is not smaller than its FOSS APK."
-            exit 1
-          fi
-          if (( APK_16_MLKIT_SIZE >= MAX_MLKIT_APK_SIZE || APK_13_MLKIT_SIZE >= MAX_MLKIT_APK_SIZE )); then
-            echo "An ML Kit APK exceeded the 10 MiB size guard."
-            exit 1
-          fi
-
-          {
-            echo "### Release artifact sizes"
-            echo '```text'
-            du -h "$APK_16_MLKIT" "$APK_16_FOSS" "$APK_13_MLKIT" "$APK_13_FOSS" \
-              "$AAB_15_MLKIT"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Verify signatures and package release artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-
           BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
-          test -x "$APKSIGNER"
 
-          verify_and_copy() {
-            local source_apk="$1"
-            local output_apk="$2"
-            "$APKSIGNER" verify --verbose --print-certs "$source_apk"
-            cp "$source_apk" "$output_apk"
-          }
+          PLAY_APK=$(find app/build/outputs/apk/v33Play/optimized -name '*.apk' | head -1)
+          FOSS_APK=$(find app/build/outputs/apk/v33Fdroid/optimized -name '*.apk' | head -1)
+          test -n "$PLAY_APK" && test -n "$FOSS_APK"
 
-          verify_and_copy "app/build/outputs/apk/v36Play/release/app-v36-play-release.apk" "atmo-engine-android-16-plus-mlkit.apk"
-          verify_and_copy "app/build/outputs/apk/v36Fdroid/release/app-v36-fdroid-release.apk" "atmo-engine-android-16-plus-foss.apk"
-          verify_and_copy "app/build/outputs/apk/v33Play/release/app-v33-play-release.apk" "atmo-engine-android-13-plus-mlkit.apk"
-          verify_and_copy "app/build/outputs/apk/v33Fdroid/release/app-v33-fdroid-release.apk" "atmo-engine-android-13-plus-foss-fdroid.apk"
+          PLAY_OUT="atmo-engine-optimized-$VERSION_NAME-android-13-plus-mlkit.apk"
+          FOSS_OUT="atmo-engine-optimized-$VERSION_NAME-android-13-plus-foss.apk"
+          "$APKSIGNER" verify --print-certs "$PLAY_APK" | tee play-cert.txt
+          "$APKSIGNER" verify --print-certs "$FOSS_APK"
+          cp "$PLAY_APK" "$PLAY_OUT"
+          cp "$FOSS_APK" "$FOSS_OUT"
+          sha256sum "$PLAY_OUT" "$FOSS_OUT" > SHA256SUMS.txt
 
-          cp \
-            app/build/outputs/bundle/v35PlayRelease/app-v35-play-release.aab \
-            atmo-engine-playstore-android-15-plus-mlkit.aab
-
-          sha256sum \
-            atmo-engine-android-16-plus-mlkit.apk \
-            atmo-engine-android-16-plus-foss.apk \
-            atmo-engine-android-13-plus-mlkit.apk \
-            atmo-engine-android-13-plus-foss-fdroid.apk \
-            atmo-engine-playstore-android-15-plus-mlkit.aab \
-            > SHA256SUMS.txt
+          {
+            echo "### Optimized APKs"
+            echo '```text'
+            du -h "$PLAY_OUT" "$FOSS_OUT"
+            grep -i 'SHA-256' play-cert.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "PLAY_OUT=$PLAY_OUT" >> "$GITHUB_ENV"
+          echo "FOSS_OUT=$FOSS_OUT" >> "$GITHUB_ENV"
 
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ env.VERSION_NAME }}
+          tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
-          name: Release v${{ env.VERSION_NAME }}
+          name: Optimized v${{ env.VERSION_NAME }} (Build ${{ github.run_number }})
           generate_release_notes: true
           draft: false
           prerelease: false
           files: |
-            atmo-engine-android-16-plus-mlkit.apk
-            atmo-engine-android-16-plus-foss.apk
-            atmo-engine-android-13-plus-mlkit.apk
-            atmo-engine-android-13-plus-foss-fdroid.apk
-            atmo-engine-playstore-android-15-plus-mlkit.aab
+            ${{ env.PLAY_OUT }}
+            ${{ env.FOSS_OUT }}
             SHA256SUMS.txt

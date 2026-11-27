@@ -1,0 +1,79 @@
+name: Dev Build
+
+# Compile check for dev and for pull requests into main: runs the unit tests
+# and builds the optimized Android 13+ (ML Kit) APK as a downloadable
+# artifact. Publishes nothing. Signed with the optimized key when the
+# secrets are available, so the artifact installs over your current build.
+on:
+  push:
+    branches: [ "dev" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "30.0.16248370"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21 (JetBrains)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'jetbrains'
+          cache: gradle
+
+      - name: Install Android NDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;${NDK_VERSION}"
+
+      - name: Restore keystore (if configured)
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            mkdir -p app/keystores
+            echo "$SIGNING_KEY" | base64 --decode > app/keystores/release-key.jks
+          else
+            echo "::warning::SIGNING_KEY not set; the APK artifact is signed with a throwaway debug key and will not install over your current build."
+          fi
+
+      - name: Unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --stacktrace testV33PlayDebugUnitTest
+
+      - name: Build optimized APK
+        env:
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --stacktrace assembleV33PlayOptimized
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/
+          retention-days: 7
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: atmo-engine-dev-${{ github.run_number }}
+          path: app/build/outputs/apk/v33Play/optimized/*.apk
+          retention-days: 14
