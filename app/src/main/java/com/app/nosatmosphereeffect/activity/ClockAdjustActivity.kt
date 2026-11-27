@@ -124,6 +124,7 @@ import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
 import com.app.nosatmosphereeffect.clock.ClockFill
 import com.app.nosatmosphereeffect.clock.ClockFinish
+import com.app.nosatmosphereeffect.clock.ClockStyleSuggestions
 import com.app.nosatmosphereeffect.clock.ClockDesign
 import com.app.nosatmosphereeffect.clock.ClockFaceBox
 import com.app.nosatmosphereeffect.clock.ClockDepthLayers
@@ -335,6 +336,16 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(Unit) {
         wallpaperBitmap = withContext(Dispatchers.IO) { loadCurrentWallpaperBitmap(context) }
         wallpaperLoadFinished = true
+    }
+    // One-tap colour + finish presets matched to this photo; worked out once.
+    var styleSuggestions by remember { mutableStateOf(emptyList<ClockStyleSuggestions.Suggestion>()) }
+    LaunchedEffect(wallpaperBitmap) {
+        val photo = wallpaperBitmap ?: return@LaunchedEffect
+        styleSuggestions = withContext(Dispatchers.Default) {
+            runCatching {
+                ClockStyleSuggestions.analyze(photo, centerX, top, heightFraction)
+            }.getOrDefault(emptyList())
+        }
     }
     LaunchedEffect(Unit) {
         autoColor = withContext(Dispatchers.IO) { ClockPalette.autoColorFor(context) }
@@ -984,6 +995,11 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 resolvedColor = resolvedColor,
                 finish = finish,
                 onFinishChange = { finish = it.sanitized() },
+                suggestions = styleSuggestions,
+                onApplySuggestion = { suggestion ->
+                    colorPref = AtmosphereClockPolicy.sanitizeColor(suggestion.color)
+                    finish = suggestion.finish.sanitized()
+                },
                 pickerOpen = pickerOpen,
                 onTogglePicker = { pickerOpen = !pickerOpen },
                 canEyedrop = wallpaperBitmap != null,
@@ -1079,6 +1095,8 @@ private fun ClockPanel(
     resolvedColor: Int,
     finish: ClockFinish,
     onFinishChange: (ClockFinish) -> Unit,
+    suggestions: List<ClockStyleSuggestions.Suggestion>,
+    onApplySuggestion: (ClockStyleSuggestions.Suggestion) -> Unit,
     pickerOpen: Boolean,
     onTogglePicker: () -> Unit,
     canEyedrop: Boolean,
@@ -1153,6 +1171,8 @@ private fun ClockPanel(
                         resolvedColor = resolvedColor,
                         finish = finish,
                         onFinishChange = onFinishChange,
+                        suggestions = suggestions,
+                        onApplySuggestion = onApplySuggestion,
                         pickerOpen = pickerOpen,
                         onTogglePicker = onTogglePicker,
                         canEyedrop = canEyedrop,
@@ -1319,6 +1339,8 @@ private fun ColourTab(
     resolvedColor: Int,
     finish: ClockFinish,
     onFinishChange: (ClockFinish) -> Unit,
+    suggestions: List<ClockStyleSuggestions.Suggestion>,
+    onApplySuggestion: (ClockStyleSuggestions.Suggestion) -> Unit,
     pickerOpen: Boolean,
     onTogglePicker: () -> Unit,
     canEyedrop: Boolean,
@@ -1396,6 +1418,29 @@ private fun ColourTab(
         color = Color.White.copy(alpha = 0.6f),
         style = MaterialTheme.typography.bodySmall
     )
+    if (suggestions.isNotEmpty()) {
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Suggested for this wallpaper",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelMedium
+        )
+        Spacer(Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(suggestions) { suggestion ->
+                ColorSwatch(
+                    color = suggestion.color,
+                    label = suggestion.name,
+                    selected = colorPref == suggestion.color && finish == suggestion.finish,
+                    onClick = { onApplySuggestion(suggestion) },
+                    gradient = listOf(
+                        Color(suggestion.color),
+                        Color(suggestion.finish.secondaryFor(suggestion.color))
+                    )
+                )
+            }
+        }
+    }
     FinishControls(finish = finish, primary = resolvedColor, onFinishChange = onFinishChange)
 }
 
