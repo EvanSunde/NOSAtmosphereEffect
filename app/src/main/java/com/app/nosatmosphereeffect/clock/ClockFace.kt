@@ -532,7 +532,10 @@ class ClockFaceRenderer(private val context: Context) {
         val style: ClockStyle,
         val auto: Boolean,
         val screenAspect: Float,
-        val date: Boolean
+        val date: Boolean,
+        val night: Boolean,
+        /** Battery percent while charging, -1 otherwise. */
+        val charging: Int
     )
     private var lookKey: LookKey? = null
     private var look: ClockAutoLook.Look? = null
@@ -560,8 +563,12 @@ class ClockFaceRenderer(private val context: Context) {
      * new photo, its subject arriving, a scroll, a new wallpaper colour. Cheap
      * (a few thousand grid samples) and only on those changes.
      */
-    private fun updateLook() {
+    private fun updateLook(nowMillis: Long) {
         if (!userFinish.adaptsEverything) return
+        calendar.timeInMillis = nowMillis
+        val night = ClockAutoLook.isNight(calendar.get(Calendar.HOUR_OF_DAY))
+        val battery = infoSource.batteryState(nowMillis)
+        val charging = if (battery?.charging == true) battery.percent else -1
         val key = LookKey(
             sceneSource.revision,
             (scrollOffsetX * 24f).roundToInt(),
@@ -569,7 +576,9 @@ class ClockFaceRenderer(private val context: Context) {
             userStyle,
             autoClockPlacement,
             screenAspect,
-            showDate && autoDatePlacement
+            showDate && autoDatePlacement,
+            night,
+            charging
         )
         if (key == lookKey) return
         lookKey = key
@@ -600,7 +609,11 @@ class ClockFaceRenderer(private val context: Context) {
                 lightAt = scene::lightAt
             )
         } else ClockAutoLook.Backdrop.UNKNOWN
-        look = ClockAutoLook.lookFor(userColor, backdrop, placement.height)
+        look = ClockAutoLook.lookFor(
+            userColor, backdrop, placement.height,
+            night = night,
+            chargingPercent = charging.takeIf { it >= 0 }
+        )
         applyLook(animate = true)
     }
 
@@ -1122,7 +1135,7 @@ class ClockFaceRenderer(private val context: Context) {
         uptimeMs: Long,
         minimumIntervalMs: Long = 0L
     ): Bitmap? {
-        updateLook()
+        updateLook(nowMillis)
         // The cross-fade is an animation like any other: isAnimating keeps
         // frames coming and the frame cap still applies to the redraws.
         if (isFadingInk(uptimeMs)) adaptiveFace.color = inkAt(uptimeMs)

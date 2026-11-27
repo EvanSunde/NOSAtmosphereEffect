@@ -48,6 +48,30 @@ class ClockAutoLookTest {
         assertTrue(stripes.busyness > 0.4f)
     }
 
+    @Test fun `night softens a light clock`() {
+        val day = ClockAutoLook.lookFor(sky, ClockAutoLook.Backdrop(0.15f, 0.04f), 0.15f)
+        val night = ClockAutoLook.lookFor(sky, ClockAutoLook.Backdrop(0.15f, 0.04f), 0.15f, night = true)
+        assertTrue(ClockColor.luma(night.ink) < ClockColor.luma(day.ink))
+        assertTrue(ClockAutoLook.isNight(23) && ClockAutoLook.isNight(3) && !ClockAutoLook.isNight(12))
+    }
+
+    @Test fun `charging fills the digits to the battery level`() {
+        val look = ClockAutoLook.lookFor(sky, ClockAutoLook.Backdrop(0.15f, 0.04f), 0.15f, chargingPercent = 60)
+        assertEquals(ClockFill.LEVEL, look.finish.fill)
+        assertEquals(0.6f, look.finish.strength, 1e-4f)
+    }
+
+    @Test fun `level fill colours the bottom and leaves the top`() {
+        val height = 100
+        val pixels = IntArray(height) { (255 shl 24) or 0xFFFFFF }
+        ClockFinishPainter.apply(
+            pixels, IntArray(height), 1, height, 0f, 0f, 1f, height.toFloat(), false,
+            ClockFinish(ClockFill.LEVEL, 0xFF00FF00.toInt(), 0.3f), 0xFFFFFFFF.toInt()
+        )
+        assertEquals(0xFFFFFF, pixels[20] and 0xFFFFFF)
+        assertEquals(0x00FF00, pixels[95] and 0xFFFFFF)
+    }
+
     @Test fun `the subject costs space`() {
         assertTrue(ClockAutoLook.spaceScore(0.5f, 0.2f, 0f) > ClockAutoLook.spaceScore(0.5f, 0.2f, 0.2f))
     }

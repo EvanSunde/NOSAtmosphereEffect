@@ -30,7 +30,15 @@ internal object ClockAutoLook {
      * colour); its hue is kept, its lightness set for contrast. [height] is
      * the clock's height as a fraction of the screen.
      */
-    fun lookFor(wallpaperColor: Int, backdrop: Backdrop, height: Float): Look {
+    fun lookFor(
+        wallpaperColor: Int,
+        backdrop: Backdrop,
+        height: Float,
+        /** Late evening to early morning: light ink is softened, strokes thinned. */
+        night: Boolean = false,
+        /** Battery percent while charging, else null: the digits fill to it. */
+        chargingPercent: Int? = null
+    ): Look {
         val hsl = ClockColor.toHsl(wallpaperColor)
         val hue = hsl[0]
         // A near-grey photo gets a neutral clock rather than an invented hue.
@@ -75,8 +83,34 @@ internal object ClockAutoLook {
         if (busy) weight += 0.3f
         if (height > LARGE) weight -= 0.25f * ((height - LARGE) / 0.1f).coerceIn(0f, 1f)
         if (!busy && luma < DARK) weight -= 0.08f
-        return Look(ink, weight.coerceIn(0.15f, 0.9f), finish)
+        var nightInk = ink
+        if (night) {
+            weight -= 0.06f
+            val inkHsl = ClockColor.toHsl(ink)
+            // Only a light clock glares in the dark; deep ink stays as it is.
+            if (inkHsl[2] > 0.6f) nightInk = ClockColor.fromHsl(inkHsl[0], inkHsl[1], inkHsl[2] * 0.82f)
+        }
+        val charged = chargingPercent?.let { percent ->
+            val lightInk = ClockColor.luma(nightInk) > 0.5f
+            ClockFinish(
+                ClockFill.LEVEL,
+                // Charging green, leaning toward the photo's hue.
+                ClockColor.fromHsl(blendHue(135f, hue, 0.25f), 0.6f, if (lightInk) 0.62f else 0.36f),
+                (percent / 100f).coerceIn(0.05f, 1f)
+            )
+        }
+        return Look(nightInk, weight.coerceIn(0.15f, 0.9f), charged ?: finish)
     }
+
+    private fun blendHue(a: Float, b: Float, t: Float): Float {
+        var d = (b - a) % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        return (a + d * t + 360f) % 360f
+    }
+
+    /** 22:00 to 06:00. */
+    fun isNight(hourOfDay: Int): Boolean = hourOfDay >= 22 || hourOfDay < 6
 
     /**
      * Mean and spread of [lightAt] over [samplesX] x [samplesY] points of a

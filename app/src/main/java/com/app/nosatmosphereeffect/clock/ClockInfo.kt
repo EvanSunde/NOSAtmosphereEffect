@@ -86,7 +86,28 @@ internal class ClockInfoSource(context: Context) {
     }.getOrNull()
 
     /** "80%", or "Charging 80%". */
-    private fun battery(): String? = runCatching {
+    private fun battery(): String? {
+        val state = readBattery() ?: return null
+        return if (state.charging) "Charging ${state.percent}%" else "${state.percent}%"
+    }
+
+    /** Battery to the nearest 10%, and whether it is plugged in. */
+    data class Battery(val percent: Int, val charging: Boolean)
+
+    private var batteryMinute = Long.MIN_VALUE
+    private var batteryCached: Battery? = null
+
+    /** The battery, read at most once a minute; null when it cannot be read. */
+    fun batteryState(nowMillis: Long): Battery? {
+        val minute = nowMillis / 60_000L
+        if (minute != batteryMinute) {
+            batteryMinute = minute
+            batteryCached = readBattery()
+        }
+        return batteryCached
+    }
+
+    private fun readBattery(): Battery? = runCatching {
         val status: Intent = ContextCompat.registerReceiver(
             appContext,
             null,
@@ -98,7 +119,7 @@ internal class ClockInfoSource(context: Context) {
         if (level < 0 || scale <= 0) return null
         val percent = ((level * 100f / scale) / 10f).roundToInt() * 10
         val plugged = status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-        if (plugged) "Charging $percent%" else "$percent%"
+        Battery(percent, plugged)
     }.getOrNull()
 
     companion object {

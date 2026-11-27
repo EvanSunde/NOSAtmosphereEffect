@@ -40,7 +40,12 @@ enum class ClockFill(
      * from the wallpaper behind the clock — see [ClockAutoLook]. Never reaches
      * the painter; the face swaps in the look it decided.
      */
-    AUTO("auto", "Adapt to wallpaper", usesSecondary = false, usesStrength = false);
+    AUTO("auto", "Adapt to wallpaper", usesSecondary = false, usesStrength = false),
+    /**
+     * Digits filled from the bottom up to [ClockFinish.strength] in the second
+     * colour: the charging level, chosen by the adaptive look while plugged in.
+     */
+    LEVEL("level", "Level", usesSecondary = true, usesStrength = true, strengthLabel = "Level");
 
     companion object {
         val DEFAULT = SOLID
@@ -208,6 +213,7 @@ internal object ClockFinishPainter {
             ClockFill.DUOTONE -> duotone(pixels, width, height, digitsLeft, digitsTop, digitsWidth, digitsHeight, stacked, secondary)
             ClockFill.OUTLINE -> outline(pixels, count, finish.strength)
             ClockFill.OUTLINE_FILL -> outlineFill(pixels, count, finish.strength, secondary)
+            ClockFill.LEVEL -> level(pixels, width, height, digitsLeft, digitsTop, digitsWidth, digitsHeight, finish.strength, secondary)
             ClockFill.SHADOW, ClockFill.EXTRUDE -> {
                 System.arraycopy(pixels, 0, scratch, 0, count)
                 val scale = digitsHeight / 300f
@@ -273,6 +279,31 @@ internal object ClockFinishPainter {
                 val d = if (stacked) y - splitY else x - splitX
                 val k = ((d + soft) / (2f * soft)).coerceIn(0f, 1f)
                 if (k <= 0f) continue
+                pixels[row + x] = (p and ALPHA) or ClockColor.mixRgb(p, secondary, k)
+            }
+        }
+    }
+
+    private fun level(
+        pixels: IntArray, width: Int, height: Int,
+        left: Float, top: Float, boxWidth: Float, boxHeight: Float,
+        level: Float, secondary: Int
+    ) {
+        val pad = margin(boxHeight)
+        val x0 = max(0, (left - pad).toInt())
+        val x1 = min(width - 1, (left + boxWidth + pad).toInt())
+        val y0 = max(0, (top - pad).toInt())
+        val y1 = min(height - 1, (top + boxHeight + pad).toInt())
+        // The surface of the fill, with a soft edge a couple of pixels deep.
+        val surface = top + boxHeight * (1f - level.coerceIn(0f, 1f))
+        val soft = max(1.5f, boxHeight * 0.012f)
+        for (y in y0..y1) {
+            val k = smooth((y - surface + soft) / (2f * soft))
+            if (k <= 0f) continue
+            val row = y * width
+            for (x in x0..x1) {
+                val p = pixels[row + x]
+                if (p ushr 24 == 0) continue
                 pixels[row + x] = (p and ALPHA) or ClockColor.mixRgb(p, secondary, k)
             }
         }
