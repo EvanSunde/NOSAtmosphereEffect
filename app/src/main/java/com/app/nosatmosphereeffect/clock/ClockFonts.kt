@@ -226,6 +226,68 @@ internal enum class ClockDesign(
             colonWidth = 0.38f
         )
     ),
+    SPORT(
+        "sport", R.string.clock_variant_regular,
+        DigitDesign(
+            width = 0.62f, height = 0.70f,
+            pen = ClockPen.Mono(0.15f, roundEnds = false),
+            bowl = Bowl.Box(corner = 0.5f, exponent = 3f),
+            italicDegrees = 10f,
+            colonWidth = 0.32f
+        )
+    ),
+    HAIRLINE(
+        "hairline", R.string.clock_variant_light,
+        DigitDesign(
+            width = 0.54f, height = 0.74f,
+            pen = ClockPen.Mono(0.03f),
+            bowl = Bowl.Oval(2.2f),
+            sixTail = SixTail.DIAGONAL,
+            curvedTwo = true
+        )
+    ),
+    ROUNDED(
+        "rounded", R.string.clock_variant_regular,
+        DigitDesign(
+            width = 0.70f, height = 0.66f,
+            pen = ClockPen.Mono(0.16f),
+            bowl = Bowl.Box(corner = 1f, exponent = 2.6f),
+            openFour = true,
+            curvedTwo = true,
+            colonWidth = 0.34f
+        )
+    ),
+    INLINE(
+        "inline", R.string.clock_variant_regular,
+        DigitDesign(
+            width = 0.62f, height = 0.72f,
+            pen = ClockPen.Lines(0.15f, count = 2),
+            bowl = Bowl.Oval(2.2f),
+            curvedTwo = true,
+            oneFlag = false
+        )
+    ),
+    CALLIGRAPHY(
+        "calligraphy", R.string.clock_variant_regular,
+        DigitDesign(
+            width = 0.56f, height = 0.72f,
+            pen = ClockPen.Nib(thick = 0.15f, thin = 0.02f, angleDegrees = 40f),
+            curvedTwo = true,
+            balls = true,
+            italicDegrees = 10f,
+            sideBearing = 0.08f
+        )
+    ),
+    SLAB(
+        "slab", R.string.clock_variant_regular,
+        DigitDesign(
+            width = 0.62f, height = 0.70f,
+            pen = ClockPen.Nib(thick = 0.15f, thin = 0.09f),
+            bowl = Bowl.Box(corner = 0.6f, exponent = 2.5f),
+            serifs = true,
+            colonWidth = 0.32f
+        )
+    ),
     HANZI("hanzi", R.string.clock_variant_regular, null);
 
     /** The dot face draws its date as a dot matrix too. */
@@ -251,6 +313,11 @@ internal enum class ClockDesign(
             DIDONE_LIGHT, SERIF_REGULAR -> "serif" to 400
             SERIF_BOLD -> "serif" to 700
             DIDONE_HEAVY, POSTER -> "serif" to 900
+            SPORT -> "sans-serif-condensed" to 800
+            HAIRLINE -> "sans-serif" to 100
+            ROUNDED, INLINE -> "sans-serif" to 600
+            CALLIGRAPHY -> "serif" to 400
+            SLAB -> "serif" to 700
         }
         val italic = (digits?.italicDegrees ?: 0f) > 0f && this != BRUSH
         return try {
@@ -287,6 +354,12 @@ internal enum class ClockFontFamily(@StringRes val label: Int, val variants: Lis
     DIDONE(R.string.clock_font_didone, listOf(ClockDesign.DIDONE_LIGHT, ClockDesign.DIDONE_HEAVY)),
     SERIF(R.string.clock_font_serif, listOf(ClockDesign.SERIF_REGULAR, ClockDesign.SERIF_BOLD)),
     POSTER(R.string.clock_font_poster, listOf(ClockDesign.POSTER)),
+    SPORT(R.string.clock_font_sport, listOf(ClockDesign.SPORT)),
+    HAIRLINE(R.string.clock_font_hairline, listOf(ClockDesign.HAIRLINE)),
+    ROUNDED(R.string.clock_font_rounded, listOf(ClockDesign.ROUNDED)),
+    INLINE(R.string.clock_font_inline, listOf(ClockDesign.INLINE)),
+    CALLIGRAPHY(R.string.clock_font_calligraphy, listOf(ClockDesign.CALLIGRAPHY)),
+    SLAB(R.string.clock_font_slab, listOf(ClockDesign.SLAB)),
     HANZI(R.string.clock_font_hanzi, listOf(ClockDesign.HANZI));
 
     companion object {

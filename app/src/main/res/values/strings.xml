@@ -387,6 +387,12 @@
     <string name="clock_font_didone">Didone</string>
     <string name="clock_font_serif">Serif</string>
     <string name="clock_font_poster">Poster</string>
+    <string name="clock_font_sport">Sport</string>
+    <string name="clock_font_hairline">Hairline</string>
+    <string name="clock_font_rounded">Rounded</string>
+    <string name="clock_font_inline">Inline</string>
+    <string name="clock_font_calligraphy">Calligraphy</string>
+    <string name="clock_font_slab">Slab</string>
     <string name="clock_font_hanzi">Chinese numerals</string>
     <string name="clock_variant_tall">Tall</string>
     <string name="clock_variant_short">Short</string>
