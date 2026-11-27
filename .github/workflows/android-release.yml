@@ -56,10 +56,18 @@ jobs:
             exit 1
           fi
 
-      - name: Restore keystore
+      - name: Restore and check keystore
+        env:
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
         run: |
           mkdir -p app/keystores
           echo "${{ secrets.SIGNING_KEY }}" | base64 --decode > app/keystores/release-key.jks
+          # Fail in seconds rather than after the whole build when a secret is off.
+          if ! keytool -list -keystore app/keystores/release-key.jks -storepass "$KEY_STORE_PASSWORD" -alias "$ALIAS" > /dev/null 2>&1; then
+            echo "::error::KEY_STORE_PASSWORD or ALIAS does not open the SIGNING_KEY keystore. Check it locally with: keytool -list -keystore <file>"
+            exit 1
+          fi
 
       - name: Extract build metadata
         run: |

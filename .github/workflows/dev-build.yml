@@ -43,12 +43,20 @@ jobs:
       - name: Restore keystore (if configured)
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
         run: |
-          if [ -n "$SIGNING_KEY" ]; then
-            mkdir -p app/keystores
-            echo "$SIGNING_KEY" | base64 --decode > app/keystores/release-key.jks
-          else
+          if [ -z "$SIGNING_KEY" ]; then
             echo "::warning::SIGNING_KEY not set; the APK artifact is signed with a throwaway debug key and will not install over your current build."
+            exit 0
+          fi
+          mkdir -p app/keystores
+          echo "$SIGNING_KEY" | base64 --decode > app/keystores/release-key.jks
+          # A wrong password should not hide whether the code compiles: warn
+          # and fall back to the runner's debug key instead.
+          if ! keytool -list -keystore app/keystores/release-key.jks -storepass "$KEY_STORE_PASSWORD" -alias "$ALIAS" > /dev/null 2>&1; then
+            rm -f app/keystores/release-key.jks
+            echo "::warning::KEY_STORE_PASSWORD or ALIAS does not open the SIGNING_KEY keystore; using a throwaway debug key for this artifact."
           fi
 
       - name: Unit tests
