@@ -239,6 +239,33 @@ F-Droid should select both `v33` and `fdroid` in its build metadata.
 git clone https://github.com/saad-khan-rind/NOSAtmosphereEffect.git
 ```
 
+### Fork workflow: `dev` → `main`
+
+Day-to-day work happens on the `dev` branch. Pushing to `dev` does not trigger a build. When `dev` is merged (or pushed) into `main`, the **Android Release** workflow (`.github/workflows/android-release.yml`) builds every variant, verifies and signs it, and publishes a GitHub release tagged `v<versionName>-r<run number>`. You can also start it by hand from the Actions tab (`workflow_dispatch`).
+
+#### Release signing
+
+The workflow needs four repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `SIGNING_KEY` | Your release keystore, base64-encoded (`base64 -w0 release-key.jks`) |
+| `KEY_STORE_PASSWORD` | Keystore password |
+| `ALIAS` | Key alias |
+| `KEY_PASSWORD` | Key password |
+
+To create a new keystore and upload it with the GitHub CLI:
+
+```bash
+keytool -genkeypair -v -keystore release-key.jks -alias atmo -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 release-key.jks | gh secret set SIGNING_KEY
+gh secret set KEY_STORE_PASSWORD
+gh secret set ALIAS
+gh secret set KEY_PASSWORD
+```
+
+Keep `release-key.jks` somewhere safe and outside the repo: every later update must be signed with the same key.
+
 ## Author
 
 **Saad Ullah Khan**
