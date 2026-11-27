@@ -343,15 +343,31 @@ private fun displayHeightPx(context: Context): Float {
  */
 class ClockFaceRenderer(private val context: Context) {
 
-    var style: ClockStyle = ClockStyle.DEFAULT
+    /**
+     * The style asked for. With "Adapt everything" an Adaptive face may be
+     * drawn stacked or in one row whichever fits the photo better, so what is
+     * drawn ([style]) can differ from what was asked; asking again for the
+     * same style is a no-op rather than undoing that choice.
+     */
+    private var userStyle: ClockStyle = ClockStyle.DEFAULT
+    private var effectiveStyle: ClockStyle = ClockStyle.DEFAULT
+
+    var style: ClockStyle
+        get() = effectiveStyle
         set(value) {
-            if (field != value) {
-                field = value
-                atlas = ClockGlyphAtlas.of(value, font)
-                adaptiveFace.stacked = value.stacked
-                invalidateLayout()
-            }
+            if (userStyle == value) return
+            userStyle = value
+            applyLook(animate = false)
         }
+
+    private fun setEffectiveStyle(value: ClockStyle) {
+        if (effectiveStyle != value) {
+            effectiveStyle = value
+            atlas = ClockGlyphAtlas.of(value, font)
+            adaptiveFace.stacked = value.stacked
+            invalidateLayout()
+        }
+    }
 
     /** Which face draws the digits; the Adaptive look ignores it and keeps its own. */
     internal var font: ClockFont = ClockFont.DEFAULT
@@ -433,36 +449,179 @@ class ClockFaceRenderer(private val context: Context) {
      * Colour the glyphs are drawn in, already resolved (never
      * [ClockPalette.AUTO]). Changing it only needs a redraw, not a relayout.
      */
-    var color: Int = ClockPalette.DEFAULT_FALLBACK
+    var color: Int
+        get() = inkAt(android.os.SystemClock.uptimeMillis())
         set(value) {
             val opaque = value or (0xFF shl 24)
-            if (field != opaque) {
-                field = opaque
-                adaptiveFace.color = opaque
-                // A new colour only needs the next frame redrawn. invalidate()
-                // would also reset the Adaptive fit and cancel the arrival and
-                // digit animations, so the clock snapped every time the Auto
-                // colour resolved after a playlist image change.
-                lastRenderedKey = Long.MIN_VALUE
-            }
+            if (userColor == opaque) return
+            userColor = opaque
+            applyLook(animate = false)
         }
+    /** The colour asked for (the wallpaper's own, when the colour is Auto). */
+    private var userColor: Int = ClockPalette.DEFAULT_FALLBACK
+    /** The colour being drawn towards; [inkFrom] is where a cross-fade started. */
+    private var inkColor: Int = ClockPalette.DEFAULT_FALLBACK
+    private var inkFrom: Int = ClockPalette.DEFAULT_FALLBACK
+    private var inkStartUptimeMs: Long = NO_TRANSITION
+
+    private fun inkAt(uptimeMs: Long): Int {
+        if (inkStartUptimeMs == NO_TRANSITION) return inkColor
+        val t = ((uptimeMs - inkStartUptimeMs).toFloat() / INK_FADE_MS).coerceIn(0f, 1f)
+        if (t >= 1f) return inkColor
+        val k = t * t * (3f - 2f * t)
+        return (0xFF shl 24) or ClockColor.mixRgb(inkFrom, inkColor, k)
+    }
+
+    private fun isFadingInk(uptimeMs: Long): Boolean =
+        inkStartUptimeMs != NO_TRANSITION && uptimeMs - inkStartUptimeMs <= INK_FADE_MS + 40L
+
+    private fun setInk(target: Int, animate: Boolean) {
+        if (inkColor == target) return
+        val now = android.os.SystemClock.uptimeMillis()
+        inkFrom = inkAt(now)
+        inkColor = target
+        // A new photo's colour flows in; a pick in the editor applies at once.
+        inkStartUptimeMs = if (animate && bitmap != null) now else NO_TRANSITION
+        adaptiveFace.color = if (inkStartUptimeMs == NO_TRANSITION) target else inkFrom
+        // A new colour only needs the next frame redrawn. invalidate() would
+        // also reset the Adaptive fit and cancel the arrival and digit
+        // animations, so the clock snapped every time the Auto colour
+        // resolved after a playlist image change.
+        lastRenderedKey = Long.MIN_VALUE
+    }
 
     /**
      * Second colour, outline or shadow worked into the face; see [ClockFinish].
      * Changing it only needs a redraw.
      */
-    var finish: ClockFinish = ClockFinish.DEFAULT
+    var finish: ClockFinish
+        get() = effectiveFinish
         set(value) {
             val safe = value.sanitized()
-            if (field != safe) {
-                field = safe
-                lastRenderedKey = Long.MIN_VALUE
-                if (safe.isPlain) {
-                    finishPixels = null
-                    finishScratch = null
-                }
+            if (userFinish == safe) return
+            userFinish = safe
+            // Switching "Adapt everything" on or off changes what the placement
+            // may do (grow) as well as the look.
+            placementKey = null
+            lookKey = null
+            applyLook(animate = false)
+        }
+    private var userFinish: ClockFinish = ClockFinish.DEFAULT
+    private var effectiveFinish: ClockFinish = ClockFinish.DEFAULT
+
+    private fun setEffectiveFinish(value: ClockFinish) {
+        if (effectiveFinish != value) {
+            effectiveFinish = value
+            lastRenderedKey = Long.MIN_VALUE
+            if (value.isPlain) {
+                finishPixels = null
+                finishScratch = null
             }
         }
+    }
+
+    /** Whether the whole look follows the wallpaper; see [ClockAutoLook]. */
+    val adaptsEverything: Boolean get() = userFinish.adaptsEverything
+
+    // ---------------------------------------------------------- adapt everything
+
+    private data class LookKey(
+        val revision: Int,
+        val scroll: Int,
+        val color: Int,
+        val style: ClockStyle,
+        val auto: Boolean,
+        val screenAspect: Float,
+        val date: Boolean
+    )
+    private var lookKey: LookKey? = null
+    private var look: ClockAutoLook.Look? = null
+    private var lookStacked: Boolean? = null
+
+    /**
+     * Puts the asked-for settings, or the decided look when everything adapts,
+     * into what is drawn. [animate] cross-fades the colour.
+     */
+    private fun applyLook(animate: Boolean) {
+        val adapting = userFinish.adaptsEverything
+        val decided = if (adapting) look else null
+        val shape = if (adapting && userStyle.adaptsToSubject) lookStacked else null
+        setEffectiveStyle(
+            if (shape == null || shape == userStyle.stacked) userStyle
+            else if (shape) ClockStyle.ADAPTIVE_STACKED else ClockStyle.ADAPTIVE
+        )
+        setInk(decided?.ink ?: userColor, animate)
+        setEffectiveWeight(decided?.weight ?: userWeight)
+        setEffectiveFinish(if (adapting) decided?.finish ?: ClockFinish.DEFAULT else userFinish)
+    }
+
+    /**
+     * Decides the look again when what is behind the clock has changed — a
+     * new photo, its subject arriving, a scroll, a new wallpaper colour. Cheap
+     * (a few thousand grid samples) and only on those changes.
+     */
+    private fun updateLook() {
+        if (!userFinish.adaptsEverything) return
+        val key = LookKey(
+            sceneSource.revision,
+            (scrollOffsetX * 24f).roundToInt(),
+            userColor,
+            userStyle,
+            autoClockPlacement,
+            screenAspect,
+            showDate && autoDatePlacement
+        )
+        if (key == lookKey) return
+        lookKey = key
+        val scene = sceneSource.scene
+        // Shape first: the colour is judged against wherever that shape goes.
+        if (userStyle.adaptsToSubject && autoClockPlacement && scene?.subjectKnown == true) {
+            val row = shapeScore(stacked = false, scene)
+            val stacked = shapeScore(stacked = true, scene)
+            val current = lookStacked ?: userStyle.stacked
+            lookStacked = if (current) {
+                !(row > stacked * ClockAutoLook.SHAPE_HYSTERESIS)
+            } else {
+                stacked > row * ClockAutoLook.SHAPE_HYSTERESIS
+            }
+            applyLook(animate = true)
+        } else if (!userStyle.adaptsToSubject) {
+            lookStacked = null
+        }
+        val placement = effectivePlacement
+        val box = ClockBoxPlacement.contentBox(placement, currentContentAspect, screenAspect)
+        val backdrop = if (scene != null && scene.hasLight) {
+            val view = sceneViewport(scene)
+            ClockAutoLook.backdrop(
+                samplesX = 9,
+                samplesY = 6,
+                x = { column -> view.u(box.left + (column + 0.5f) / 9f * box.width) },
+                y = { row -> view.v(box.top + (row + 0.5f) / 6f * box.height) },
+                lightAt = scene::lightAt
+            )
+        } else ClockAutoLook.Backdrop.UNKNOWN
+        look = ClockAutoLook.lookFor(userColor, backdrop, placement.height)
+        applyLook(animate = true)
+    }
+
+    /** How much clear room the Adaptive face gets in one shape; see [ClockAutoLook.spaceScore]. */
+    private fun shapeScore(stacked: Boolean, scene: ClockScene): Float {
+        val boxWidth = AdaptiveClockGlyphs.boxWidth(stacked)
+        val boxHeight = AdaptiveClockGlyphs.boxHeight(stacked)
+        val aspect = boxWidth / boxHeight
+        val view = sceneViewport(scene)
+        val placement = AutoClockPlacement.choose(
+            AtmosphereClockPolicy.DEFAULT_PLACEMENT, scene, view, screenAspect, aspect,
+            sideTravel = (ClockContour.MAX_OVERHANG + AdaptiveClockFace.GLIDE_UNITS + AdaptiveClockFace.SPREAD_UNITS) / boxWidth,
+            topTravel = AdaptiveClockFace.SPREAD_UNITS / boxHeight,
+            bottomTravel = (AdaptiveClockFace.overshootUnits(stacked) + AdaptiveClockFace.GLIDE_UNITS +
+                AdaptiveClockFace.SPREAD_UNITS) / boxHeight,
+            reserveDate = showDate && autoDatePlacement,
+            allowGrow = true
+        )
+        val box = ClockBoxPlacement.contentBox(placement, aspect, screenAspect)
+        return ClockAutoLook.spaceScore(box.width, box.height, AutoClockPlacement.coverage(box, scene, view))
+    }
     private var finishPixels: IntArray? = null
     private var finishScratch: IntArray? = null
 
@@ -659,7 +818,8 @@ class ClockFaceRenderer(private val context: Context) {
         if (key == placementKey) return placementResult
         placementResult = if (autoClockPlacement) {
             AutoClockPlacement.choose(key.preferred, scene, sceneViewport(scene), screenAspect,
-                contentAspect, sideTravel, topTravel, bottomTravel, reserveDate)
+                contentAspect, sideTravel, topTravel, bottomTravel, reserveDate,
+                allowGrow = userFinish.adaptsEverything)
         } else {
             AutoClockPlacement.fit(key.preferred, screenAspect, contentAspect,
                 sideTravel, topTravel, bottomTravel, minTop = if (reserveDate) 0.102f else 0.035f)
@@ -692,15 +852,26 @@ class ClockFaceRenderer(private val context: Context) {
     }
 
     /** The Adaptive face's stroke weight, 0 thin .. 1 bold. */
-    var weight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT
+    var weight: Float
+        get() = effectiveWeight
         set(value) {
             val safe = AtmosphereClockPolicy.sanitizeWeight(value)
-            if (field != safe) {
-                field = safe
-                adaptiveFace.weight = safe
-                if (isAdaptive) invalidate()
-            }
+            if (userWeight == safe) return
+            userWeight = safe
+            applyLook(animate = false)
         }
+    private var userWeight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT
+    private var effectiveWeight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT
+
+    private fun setEffectiveWeight(value: Float) {
+        if (effectiveWeight != value) {
+            effectiveWeight = value
+            adaptiveFace.weight = value
+            // A redraw, not invalidate(): that would cancel the arrival and
+            // snap the fit every time the decided look changed weight.
+            lastRenderedKey = Long.MIN_VALUE
+        }
+    }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean = false
@@ -900,6 +1071,7 @@ class ClockFaceRenderer(private val context: Context) {
             // next minute redrew the face.
             transitionStartUptimeMs != NO_TRANSITION ||
             entryStartUptimeMs != NO_TRANSITION ||
+            isFadingInk(uptimeMs) ||
             placementChanged() || adaptiveNeedsFrame(uptimeMs)
 
     /**
@@ -950,6 +1122,10 @@ class ClockFaceRenderer(private val context: Context) {
         uptimeMs: Long,
         minimumIntervalMs: Long = 0L
     ): Bitmap? {
+        updateLook()
+        // The cross-fade is an animation like any other: isAnimating keeps
+        // frames coming and the frame cap still applies to the redraws.
+        if (isFadingInk(uptimeMs)) adaptiveFace.color = inkAt(uptimeMs)
         val key = timeKey(nowMillis)
         val timeChanged = key != lastRenderedKey
         val animating = isAnimating(uptimeMs)
@@ -2008,6 +2184,8 @@ class ClockFaceRenderer(private val context: Context) {
         const val MAX_INCOMPLETE_RETRIES = 4
         /** Floor on the Adaptive face's animation frame interval (~30 fps). */
         const val ADAPTIVE_MIN_INTERVAL_MS = 33L
+        /** How long the colour takes to flow to a new photo's. */
+        const val INK_FADE_MS = 600L
         /** How long an auto-placement move glides. */
         const val PLACEMENT_EASE_MS = 420L
         /** Frames still requested after the glide, so its end state is drawn. */

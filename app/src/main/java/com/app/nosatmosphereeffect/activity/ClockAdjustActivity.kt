@@ -1370,6 +1370,25 @@ private fun ColourTab(
     canEyedrop: Boolean,
     onArmEyedropper: () -> Unit
 ) {
+    SettingSwitchRow(
+        title = "Adapt everything to wallpaper",
+        checked = finish.adaptsEverything,
+        onCheckedChange = { on ->
+            if (on) {
+                // The look keeps the wallpaper's hue, so start from it.
+                if (!ClockPalette.followsWallpaper(colorPref)) onColorSelected(ClockPalette.AUTO)
+                onFinishChange(ClockFinish(ClockFill.AUTO))
+            } else {
+                onFinishChange(ClockFinish.DEFAULT)
+            }
+        },
+        subtitle = if (selected.adaptsToSubject) {
+            "Colour, contrast, finish, weight, size and shape follow each photo: one row or stacked, grown into open space, deep or light ink for what is behind it."
+        } else {
+            "Colour, contrast, finish and size follow each photo."
+        }
+    )
+    Spacer(Modifier.height(8.dp))
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (selected.adaptsToSubject) {
             item {

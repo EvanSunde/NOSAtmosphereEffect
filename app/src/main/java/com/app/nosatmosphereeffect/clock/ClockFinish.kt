@@ -34,7 +34,13 @@ enum class ClockFill(
     OUTLINE("outline", "Outline", usesSecondary = false, usesStrength = true, strengthLabel = "Line width"),
     OUTLINE_FILL("outline_fill", "Outline + fill", usesSecondary = true, usesStrength = true, strengthLabel = "Line width"),
     SHADOW("shadow", "Shadow", usesSecondary = true, usesStrength = true, strengthLabel = "Distance"),
-    EXTRUDE("extrude", "3D", usesSecondary = true, usesStrength = true, strengthLabel = "Depth");
+    EXTRUDE("extrude", "3D", usesSecondary = true, usesStrength = true, strengthLabel = "Depth"),
+    /**
+     * "Adapt everything": colour, finish, weight, shape and size all chosen
+     * from the wallpaper behind the clock — see [ClockAutoLook]. Never reaches
+     * the painter; the face swaps in the look it decided.
+     */
+    AUTO("auto", "Adapt to wallpaper", usesSecondary = false, usesStrength = false);
 
     companion object {
         val DEFAULT = SOLID
@@ -49,7 +55,10 @@ data class ClockFinish(
     /** 0..1; what it controls depends on [fill] — see [ClockFill.strengthLabel]. */
     val strength: Float = DEFAULT_STRENGTH
 ) {
-    val isPlain: Boolean get() = fill == ClockFill.SOLID
+    val isPlain: Boolean get() = fill == ClockFill.SOLID || fill == ClockFill.AUTO
+
+    /** Whether the whole look follows the wallpaper; see [ClockFill.AUTO]. */
+    val adaptsEverything: Boolean get() = fill == ClockFill.AUTO
 
     fun sanitized(): ClockFinish = copy(
         secondary = if (secondary == AUTO_SECONDARY) AUTO_SECONDARY else secondary or OPAQUE,
@@ -194,7 +203,7 @@ internal object ClockFinishPainter {
         if (pixels.size < count || scratch.size < count) return
         val secondary = finish.secondaryFor(primary) and 0x00FFFFFF
         when (finish.fill) {
-            ClockFill.SOLID -> Unit
+            ClockFill.SOLID, ClockFill.AUTO -> Unit
             ClockFill.GRADIENT -> gradient(pixels, width, height, digitsLeft, digitsTop, digitsWidth, digitsHeight, finish.strength, secondary)
             ClockFill.DUOTONE -> duotone(pixels, width, height, digitsLeft, digitsTop, digitsWidth, digitsHeight, stacked, secondary)
             ClockFill.OUTLINE -> outline(pixels, count, finish.strength)

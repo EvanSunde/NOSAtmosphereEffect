@@ -13,6 +13,12 @@ internal object AutoClockPlacement {
     private val xPositions = floatArrayOf(0.26f, 0.5f, 0.74f)
     private val yPositions = floatArrayOf(0.11f, 0.19f, 0.30f, 0.43f, 0.57f, 0.72f)
     private val scales = floatArrayOf(1f, 0.86f, 0.72f)
+    /**
+     * With [choose]'s allowGrow the clock may also grow into empty space, as
+     * the lock screens it is modelled on do: a big clock over open sky, a
+     * smaller one when the subject leaves less room.
+     */
+    private val growScales = floatArrayOf(1.5f, 1.3f, 1.15f, 1f, 0.86f, 0.72f)
 
     fun fit(
         placement: ClockPlacement,
@@ -50,7 +56,8 @@ internal object AutoClockPlacement {
         sideTravel: Float = 0f,
         topTravel: Float = 0f,
         bottomTravel: Float = 0f,
-        reserveDate: Boolean = false
+        reserveDate: Boolean = false,
+        allowGrow: Boolean = false
     ): ClockPlacement {
         if (screenAspect <= 0f || contentAspect <= 0f) return preferred
         val minTop = if (reserveDate) 0.102f else SAFE_TOP
@@ -62,8 +69,8 @@ internal object AutoClockPlacement {
         if (scene?.subjectKnown != true) return base
         var winner = base
         var best = coverage(ClockBoxPlacement.contentBox(base, contentAspect, screenAspect), scene, viewport)
-        if (best <= 0.035f) return base
-        for (scale in scales) {
+        if (best <= 0.035f && !allowGrow) return base
+        for (scale in if (allowGrow) growScales else scales) {
             val size = base.height * scale
             for (row in -1 until yPositions.size) for (col in -1 until xPositions.size) {
                 val x = if (col == -1) base.centerX else xPositions[col]
