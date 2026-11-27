@@ -54,10 +54,13 @@ object ClockParallax : SensorEventListener {
     /** Called by each engine's clock runtime whenever its wish or visibility changes. */
     fun update(owner: Any, context: Context, wanted: Boolean, visible: Boolean, onMove: () -> Unit) {
         synchronized(lock) {
+            // An engine that has never wanted parallax costs nothing: no
+            // client, no system service lookups.
+            if (!wanted && owner !in clients) return
             val client = clients.getOrPut(owner) { Client(wanted, visible, onMove) }
             client.wanted = wanted
             client.visible = visible
-            if (sensorManager == null) {
+            if (sensorManager == null && wanted) {
                 val app = context.applicationContext
                 sensorManager = app.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
                 keyguard = app.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
