@@ -104,6 +104,7 @@ internal class VulkanAtmosphereHost(
         clockTexture.color = state.clockColor
         clockTexture.weight = state.clockWeight
         clockTexture.finish = state.clockFinish
+        clockTexture.info = state.clockInfo
         clockTexture.adaptiveColors = state.clockAdaptiveColors
         clockTexture.adaptToSubject = state.clockAdaptToSubject
         clockTexture.autoClockPlacement = state.clockAutoPlacement

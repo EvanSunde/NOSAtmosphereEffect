@@ -374,6 +374,21 @@ class ClockFaceRenderer(private val context: Context) {
         }
 
     /**
+     * Next alarm, battery or the user's text after the date; see [ClockInfo].
+     * Shown only with the date. A new line of text only needs a redraw: the
+     * layout is keyed on the date line's text.
+     */
+    var info: ClockInfo = ClockInfo.DEFAULT
+        set(value) {
+            val safe = value.sanitized()
+            if (field != safe) {
+                field = safe
+                lastRenderedKey = Long.MIN_VALUE
+            }
+        }
+    private val infoSource = ClockInfoSource(context)
+
+    /**
      * Where the digits sit on screen. Not used to draw them — the shader does
      * the placing — but the date is positioned against this box, so the face
      * has to know it.
@@ -1775,8 +1790,18 @@ class ClockFaceRenderer(private val context: Context) {
         }
     }
 
-    /** "Fri, 25 Oct" in the device's locale, or null when the date is off. */
+    /**
+     * The date line: the date, then the [info] extra if one is set ("Fri, 25
+     * Oct  ·  Alarm 7:00"), or null when the date is off.
+     */
     private fun dateText(nowMillis: Long): String? {
+        val date = calendarDateText(nowMillis) ?: return null
+        val extra = infoSource.text(info, nowMillis) ?: return date
+        return date + ClockInfoSource.SEPARATOR + extra
+    }
+
+    /** "Fri, 25 Oct" in the device's locale, or null when the date is off. */
+    private fun calendarDateText(nowMillis: Long): String? {
         if (!showDate) return null
         val locale = java.util.Locale.getDefault()
         val formatter = dateFormatter?.takeIf { dateFormatterLocale == locale } ?: try {

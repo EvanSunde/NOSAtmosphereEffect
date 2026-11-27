@@ -11,6 +11,7 @@ import androidx.core.graphics.createBitmap
 import com.app.nosatmosphereeffect.clock.AtmosphereClockPolicy
 import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockFinish
+import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockFont
 import com.app.nosatmosphereeffect.clock.ClockOverlayState
 import com.app.nosatmosphereeffect.clock.ClockScreen
@@ -167,6 +168,7 @@ class AtmosphereRenderer(
         val color: Int,
         val weight: Float,
         val finish: ClockFinish,
+        val info: ClockInfo,
         val adaptiveColors: Boolean,
         val adaptToSubject: Boolean,
         val hourFormat: String
@@ -181,6 +183,7 @@ class AtmosphereRenderer(
         color = clockTexture.color,
         weight = clockTexture.weight,
         finish = clockTexture.finish,
+        info = clockTexture.info,
         adaptiveColors = clockTexture.adaptiveColors,
         adaptToSubject = clockTexture.adaptToSubject,
         hourFormat = AtmosphereClockPolicy.DEFAULT_HOUR_FORMAT
@@ -214,6 +217,7 @@ class AtmosphereRenderer(
         clockTexture.color = settings.color
         clockTexture.weight = settings.weight
         clockTexture.finish = settings.finish
+        clockTexture.info = settings.info
         clockTexture.adaptiveColors = settings.adaptiveColors
         clockTexture.adaptToSubject = settings.adaptToSubject
         clockTexture.hourFormatOverride = AtmosphereClockPolicy.hourFormatOverride(settings.hourFormat)
@@ -256,6 +260,9 @@ class AtmosphereRenderer(
     var clockFinish: ClockFinish
         get() = currentClockFace().finish
         set(value) = stageClockFace { it.copy(finish = value) }
+    var clockInfo: ClockInfo
+        get() = currentClockFace().info
+        set(value) = stageClockFace { it.copy(info = value) }
     var clockAdaptiveColors: Boolean
         get() = currentClockFace().adaptiveColors
         set(value) = stageClockFace { it.copy(adaptiveColors = value) }
@@ -397,6 +404,7 @@ class AtmosphereRenderer(
         clockColor = state.clockColor
         clockWeight = state.clockWeight
         clockFinish = state.clockFinish
+        clockInfo = state.clockInfo
         clockAdaptiveColors = state.clockAdaptiveColors
         clockAdaptToSubject = state.clockAdaptToSubject
         clockHourFormat = state.clockHourFormat

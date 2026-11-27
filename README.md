@@ -312,18 +312,18 @@ To pick up upstream changes: `git fetch origin && git merge origin/master` on `d
 
 ### Release signing
 
-Release builds must be signed with the key your installed builds use, or Android refuses the update. Add these repository secrets (Settings → Secrets and variables → Actions):
+Release builds must be signed with the key your installed builds use, or Android refuses the update. (Builds made before the switch to the `release` key were signed with a debug key: uninstall those once.) Add these repository secrets (Settings → Secrets and variables → Actions):
 
 | Secret | Value |
 | --- | --- |
 | `SIGNING_KEY` | The keystore, base64-encoded |
 | `KEY_STORE_PASSWORD` | Keystore password |
-| `ALIAS` | Key alias (`androiddebugkey` for the optimized key) |
+| `ALIAS` | Key alias (`release` for this fork's release key) |
 | `KEY_PASSWORD` | Key password |
 
 ```bash
-base64 -w0 AtmoEngine-optimized-signing.keystore | gh secret set SIGNING_KEY -R EvanSunde/NOSAtmosphereEffect
-gh secret set ALIAS -R EvanSunde/NOSAtmosphereEffect --body androiddebugkey
+base64 -w0 ~/Keys/release.keystore | gh secret set SIGNING_KEY -R EvanSunde/NOSAtmosphereEffect
+gh secret set ALIAS -R EvanSunde/NOSAtmosphereEffect --body release
 gh secret set KEY_STORE_PASSWORD -R EvanSunde/NOSAtmosphereEffect
 gh secret set KEY_PASSWORD -R EvanSunde/NOSAtmosphereEffect
 ```

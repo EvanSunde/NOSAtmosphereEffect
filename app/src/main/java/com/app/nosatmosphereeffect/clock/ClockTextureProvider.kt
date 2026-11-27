@@ -95,6 +95,10 @@ class ClockTextureProvider(context: Context) {
     var finish: ClockFinish
         get() = face.finish
         set(value) { face.finish = value }
+    /** Next alarm, battery or text after the date; see ClockInfo. */
+    var info: ClockInfo
+        get() = face.info
+        set(value) { face.info = value }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean

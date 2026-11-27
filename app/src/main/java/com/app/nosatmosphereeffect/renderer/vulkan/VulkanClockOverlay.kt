@@ -155,6 +155,7 @@ internal class VulkanClockOverlay(
             uploader.color = next.color
             uploader.weight = next.weight
             uploader.finish = next.finish
+            uploader.info = next.info
             uploader.adaptiveColors = next.adaptiveColors
             uploader.adaptToSubject = next.adaptToSubject
             uploader.autoClockPlacement = next.autoClockPlacement

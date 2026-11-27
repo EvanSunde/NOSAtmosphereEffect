@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.app.nosatmosphereeffect.clock.ClockFinish
+import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockFont
 import com.app.nosatmosphereeffect.clock.ClockFaceBox
 import com.app.nosatmosphereeffect.clock.ClockFaceRenderer
@@ -99,6 +100,10 @@ internal class VulkanClockTextureUploader(context: Context) {
     var finish: ClockFinish
         get() = face.finish
         set(value) { face.finish = value }
+    /** Next alarm, battery or text after the date; see ClockInfo. */
+    var info: ClockInfo
+        get() = face.info
+        set(value) { face.info = value }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean

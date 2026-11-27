@@ -75,6 +75,8 @@ data class ClockOverlayState(
     val finish: ClockFinish = ClockFinish.DEFAULT,
     /** Tilt parallax on the lock screen; see [ClockParallax]. */
     val parallax: Boolean = false,
+    /** Extra after the date; see [ClockInfo]. */
+    val info: ClockInfo = ClockInfo.DEFAULT,
     /** The stored preference; may be [ClockPalette.AUTO]. */
     val requestedColor: Int = AtmosphereClockPolicy.DEFAULT_COLOR,
     /** Already resolved — never [ClockPalette.AUTO]. */
@@ -159,6 +161,7 @@ data class ClockOverlayState(
             frost = AtmosphereClockPolicy.sanitizeFrost(frost),
             weight = AtmosphereClockPolicy.sanitizeWeight(weight),
             finish = finish.sanitized(),
+            info = info.sanitized(),
             requestedColor = AtmosphereClockPolicy.sanitizeColor(requestedColor),
             // A stray AUTO reaching a renderer would draw an opaque black
             // clock, so it is collapsed to the fallback here rather than

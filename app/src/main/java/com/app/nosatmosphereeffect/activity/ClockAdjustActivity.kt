@@ -73,6 +73,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -124,6 +126,7 @@ import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
 import com.app.nosatmosphereeffect.clock.ClockFill
 import com.app.nosatmosphereeffect.clock.ClockFinish
+import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockStyleSuggestions
 import com.app.nosatmosphereeffect.clock.ClockDesign
 import com.app.nosatmosphereeffect.clock.ClockFaceBox
@@ -257,6 +260,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 AtmosphereClockPolicy.DEFAULT_FROST
             )
         )
+    }
+    var info by remember {
+        mutableStateOf(ClockInfo.decode(prefs.getString(AtmosphereClockPolicy.INFO_KEY, null)))
     }
     var parallax by remember {
         mutableStateOf(prefs.getBoolean(AtmosphereClockPolicy.PARALLAX_KEY, false))
@@ -423,6 +429,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             putString(AtmosphereClockPolicy.HOUR_FORMAT_KEY, hourFormat)
             putString(AtmosphereClockPolicy.FINISH_KEY, finish.encode())
             putBoolean(AtmosphereClockPolicy.PARALLAX_KEY, parallax)
+            putString(AtmosphereClockPolicy.INFO_KEY, info.encode())
         }
         val update = Intent("com.app.nosatmosphereeffect.UPDATE_CONFIG")
         update.setPackage(context.packageName)
@@ -432,7 +439,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(
         centerX, top, heightFraction, widthScale, heightScale, opacity, frost, weight, style, font,
         showDate, dateCenterX, dateTop, dateHeightFraction, dateWidthScale,
-        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish, parallax
+        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish, parallax, info
     ) {
         delay(350)
         persist()
@@ -541,7 +548,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // being keyed on it: keying would restart the whole coroutine on every
     // frame of a drag.
     LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat,
-        autoClockPlacement, autoDatePlacement, depthLayers, finish) {
+        autoClockPlacement, autoDatePlacement, depthLayers, finish, info) {
         var lastGeometry: Pair<ClockPlacement, ClockPlacement>? = null
         while (true) {
             val wantedClock = ClockPlacement(centerX, top, heightFraction, widthScale)
@@ -566,6 +573,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     faceRenderer.color = resolvedColor
                     faceRenderer.weight = weight
                     faceRenderer.finish = finish
+                    faceRenderer.info = info
                     faceRenderer.adaptiveColors = ClockPalette.isAdaptive(colorPref)
                     faceRenderer.adaptToSubject = adaptToSubject
                     faceRenderer.autoClockPlacement = autoClockPlacement
@@ -993,6 +1001,8 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 onAnimateChange = { animate = it },
                 parallax = parallax,
                 onParallaxChange = { parallax = it },
+                info = info,
+                onInfoChange = { info = it.sanitized() },
                 hourFormat = hourFormat,
                 onHourFormatChange = { hourFormat = it },
                 colorPref = colorPref,
@@ -1095,6 +1105,8 @@ private fun ClockPanel(
     onAnimateChange: (Boolean) -> Unit,
     parallax: Boolean,
     onParallaxChange: (Boolean) -> Unit,
+    info: ClockInfo,
+    onInfoChange: (ClockInfo) -> Unit,
     hourFormat: String,
     onHourFormatChange: (String) -> Unit,
     colorPref: Int,
@@ -1212,6 +1224,8 @@ private fun ClockPanel(
                         onAnimateChange = onAnimateChange,
                         parallax = parallax,
                         onParallaxChange = onParallaxChange,
+                        info = info,
+                        onInfoChange = onInfoChange,
                         hourFormat = hourFormat,
                         onHourFormatChange = onHourFormatChange,
                         maskFailure = maskFailure,
@@ -1618,6 +1632,8 @@ private fun MoreTab(
     onAnimateChange: (Boolean) -> Unit,
     parallax: Boolean,
     onParallaxChange: (Boolean) -> Unit,
+    info: ClockInfo,
+    onInfoChange: (ClockInfo) -> Unit,
     hourFormat: String,
     onHourFormatChange: (String) -> Unit,
     maskFailure: SubjectMaskDiagnostics.Failure?,
@@ -1631,6 +1647,36 @@ private fun MoreTab(
         onCheckedChange = onShowDateChange,
         subtitle = stringResource(R.string.clock_show_date_hint)
     )
+    if (showDate) {
+        Spacer(Modifier.height(6.dp))
+        AtmoDropdownField(
+            label = "After the date",
+            options = ClockInfo.Kind.entries.map { it.label },
+            selectedIndex = info.kind.ordinal,
+            onSelected = { onInfoChange(info.copy(kind = ClockInfo.Kind.entries[it])) },
+            helper = "Alarm shows when one rings within a day; battery in 10% steps. Refreshed with the clock, no background work."
+        )
+        if (info.kind == ClockInfo.Kind.TEXT) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = info.text,
+                onValueChange = { onInfoChange(info.copy(text = it.take(ClockInfo.MAX_TEXT))) },
+                singleLine = true,
+                label = { Text("Your text") },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedLabelColor = Color.White,
+                    unfocusedLabelColor = Color.White.copy(alpha = 0.7f),
+                    focusedBorderColor = Color.White,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
+                    cursorColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+    }
     SettingSwitchRow(
         title = stringResource(R.string.clock_animate_digits),
         checked = animate,
