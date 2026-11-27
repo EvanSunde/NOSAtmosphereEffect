@@ -433,6 +433,49 @@ class ClockFaceRenderer(private val context: Context) {
         }
 
     /**
+     * Second colour, outline or shadow worked into the face; see [ClockFinish].
+     * Changing it only needs a redraw.
+     */
+    var finish: ClockFinish = ClockFinish.DEFAULT
+        set(value) {
+            val safe = value.sanitized()
+            if (field != safe) {
+                field = safe
+                lastRenderedKey = Long.MIN_VALUE
+                if (safe.isPlain) {
+                    finishPixels = null
+                    finishScratch = null
+                }
+            }
+        }
+    private var finishPixels: IntArray? = null
+    private var finishScratch: IntArray? = null
+
+    /** Rewrites the freshly drawn face with [finish]. Only reached for a non-solid finish. */
+    private fun applyFinish(target: Bitmap, face: FaceLayout) {
+        val width = target.width
+        val height = target.height
+        val count = width * height
+        val pixels = finishPixels?.takeIf { it.size == count } ?: IntArray(count).also { finishPixels = it }
+        val scratch = finishScratch?.takeIf { it.size == count } ?: IntArray(count).also { finishScratch = it }
+        target.getPixels(pixels, 0, width, 0, 0, width, height)
+        ClockFinishPainter.apply(
+            pixels = pixels,
+            scratch = scratch,
+            width = width,
+            height = height,
+            digitsLeft = face.digitsLeft,
+            digitsTop = face.digitsTop,
+            digitsWidth = face.digitsWidth,
+            digitsHeight = face.digitsHeight,
+            stacked = style.stacked,
+            finish = finish,
+            primary = color
+        )
+        target.setPixels(pixels, 0, width, 0, 0, width, height)
+    }
+
+    /**
      * Everything particular to the Adaptive face. Held whatever the style, so
      * the scene it collects is already there when the user switches to it.
      */
@@ -935,6 +978,7 @@ class ClockFaceRenderer(private val context: Context) {
         } else {
             drawFace(target2d, face, uptimeMs)
         }
+        if (drawn && !finish.isPlain) applyFinish(target, face)
         wallpaperZoom = if (isAdaptive) adaptiveFace.wallpaperZoom(uptimeMs) else 1f
         if (drawn) {
             incomplete = false

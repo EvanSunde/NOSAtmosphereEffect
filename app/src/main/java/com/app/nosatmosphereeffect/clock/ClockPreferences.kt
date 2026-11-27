@@ -114,6 +114,9 @@ object ClockPreferences {
                 AtmosphereClockPolicy.WEIGHT_KEY,
                 AtmosphereClockPolicy.DEFAULT_WEIGHT
             ),
+            finish = ClockFinish.decode(
+                preferences.readString(AtmosphereClockPolicy.FINISH_KEY, "")
+            ),
             requestedColor = requestedColor,
             // Left unresolved on purpose: deriving the wallpaper tint decodes
             // an image and runs Palette, which must not happen wherever this

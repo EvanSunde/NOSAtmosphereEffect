@@ -71,6 +71,8 @@ data class ClockOverlayState(
     val frost: Float = AtmosphereClockPolicy.DEFAULT_FROST,
     /** The Adaptive face's stroke weight, 0 thin .. 1 bold. */
     val weight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT,
+    /** Second colour, outline or shadow worked into the face; see [ClockFinish]. */
+    val finish: ClockFinish = ClockFinish.DEFAULT,
     /** The stored preference; may be [ClockPalette.AUTO]. */
     val requestedColor: Int = AtmosphereClockPolicy.DEFAULT_COLOR,
     /** Already resolved — never [ClockPalette.AUTO]. */
@@ -154,6 +156,7 @@ data class ClockOverlayState(
             opacity = AtmosphereClockPolicy.sanitizeOpacity(opacity),
             frost = AtmosphereClockPolicy.sanitizeFrost(frost),
             weight = AtmosphereClockPolicy.sanitizeWeight(weight),
+            finish = finish.sanitized(),
             requestedColor = AtmosphereClockPolicy.sanitizeColor(requestedColor),
             // A stray AUTO reaching a renderer would draw an opaque black
             // clock, so it is collapsed to the fallback here rather than

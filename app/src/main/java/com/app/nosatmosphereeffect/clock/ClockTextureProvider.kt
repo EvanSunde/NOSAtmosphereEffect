@@ -91,6 +91,10 @@ class ClockTextureProvider(context: Context) {
     var weight: Float
         get() = face.weight
         set(value) { face.weight = value }
+    /** Second colour, outline or shadow; see ClockFinish. */
+    var finish: ClockFinish
+        get() = face.finish
+        set(value) { face.finish = value }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean

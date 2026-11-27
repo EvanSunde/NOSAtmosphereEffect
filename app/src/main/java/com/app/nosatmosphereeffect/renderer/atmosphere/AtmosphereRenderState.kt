@@ -1,5 +1,6 @@
 package com.app.nosatmosphereeffect.renderer.atmosphere
 
+import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockFont
 import com.app.nosatmosphereeffect.clock.AtmosphereClockPolicy
 import com.app.nosatmosphereeffect.clock.ClockOverlayState
@@ -91,6 +92,8 @@ data class AtmosphereRenderState(
     val clockFrost: Float = AtmosphereClockPolicy.DEFAULT_FROST,
     /** The Adaptive face's stroke weight, 0 thin .. 1 bold. */
     val clockWeight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT,
+    /** Second colour, outline or shadow; see ClockFinish. */
+    val clockFinish: ClockFinish = ClockFinish.DEFAULT,
     /**
      * True when the user asked for the Adaptive colour mode. [clockColor] is
      * the resolved single colour either way; this is what tells the Adaptive
@@ -183,6 +186,7 @@ data class AtmosphereRenderState(
             clockOpacity = AtmosphereClockPolicy.sanitizeOpacity(clockOpacity),
             clockFrost = AtmosphereClockPolicy.sanitizeFrost(clockFrost),
             clockWeight = AtmosphereClockPolicy.sanitizeWeight(clockWeight),
+            clockFinish = clockFinish.sanitized(),
             clockColor = clockColor or (0xFF shl 24),
             clockHourFormat = AtmosphereClockPolicy.sanitizeHourFormat(clockHourFormat),
             clockScreenId = ClockScreenPolicy.sanitizeScreenId(clockScreenId),
@@ -273,6 +277,7 @@ data class AtmosphereRenderState(
             clockOpacity = safe.opacity,
             clockFrost = safe.frost,
             clockWeight = safe.weight,
+            clockFinish = safe.finish,
             clockAdaptiveColors = safe.adaptiveColors,
             clockColorFollowsWallpaper = ClockPalette.followsWallpaper(safe.requestedColor),
             clockColor = safe.color,
@@ -306,6 +311,7 @@ data class AtmosphereRenderState(
         opacity = clockOpacity,
         frost = clockFrost,
         weight = clockWeight,
+        finish = clockFinish,
         requestedColor = when {
             clockAdaptiveColors -> ClockPalette.ADAPTIVE
             clockColorFollowsWallpaper -> ClockPalette.AUTO

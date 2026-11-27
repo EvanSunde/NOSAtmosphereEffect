@@ -76,6 +76,8 @@ object AtmosphereClockPolicy {
     const val FROST_KEY = "atmosphere_clock_frost"
     /** The Adaptive face's stroke weight, 0 thin .. 1 bold. */
     const val WEIGHT_KEY = "atmosphere_clock_weight"
+    /** [ClockFinish.encode]d: fill, second colour, strength. */
+    const val FINISH_KEY = "atmosphere_clock_finish"
     /**
      * Stored as an ARGB int. [ClockPalette.AUTO] (0) means "follow the
      * wallpaper", which is the default — a plain white clock reads as pasted
@@ -217,6 +219,7 @@ object AtmosphereClockPolicy {
         GEOMETRY_VERSION_KEY,
         FROST_KEY,
         WEIGHT_KEY,
+        FINISH_KEY,
         OPACITY_KEY
     )
 

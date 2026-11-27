@@ -122,6 +122,8 @@ import com.app.nosatmosphereeffect.clock.AtmosphereClockPolicy
 import com.app.nosatmosphereeffect.clock.ClockBoxHandle
 import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
+import com.app.nosatmosphereeffect.clock.ClockFill
+import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockDesign
 import com.app.nosatmosphereeffect.clock.ClockFaceBox
 import com.app.nosatmosphereeffect.clock.ClockDepthLayers
@@ -253,6 +255,11 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 AtmosphereClockPolicy.FROST_KEY,
                 AtmosphereClockPolicy.DEFAULT_FROST
             )
+        )
+    }
+    var finish by remember {
+        mutableStateOf(
+            ClockFinish.decode(prefs.getString(AtmosphereClockPolicy.FINISH_KEY, null))
         )
     }
     var weight by remember {
@@ -400,6 +407,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 AtmosphereClockPolicy.sanitizeColor(colorPref)
             )
             putString(AtmosphereClockPolicy.HOUR_FORMAT_KEY, hourFormat)
+            putString(AtmosphereClockPolicy.FINISH_KEY, finish.encode())
         }
         val update = Intent("com.app.nosatmosphereeffect.UPDATE_CONFIG")
         update.setPackage(context.packageName)
@@ -409,7 +417,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(
         centerX, top, heightFraction, widthScale, heightScale, opacity, frost, weight, style, font,
         showDate, dateCenterX, dateTop, dateHeightFraction, dateWidthScale,
-        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers
+        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish
     ) {
         delay(350)
         persist()
@@ -518,7 +526,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // being keyed on it: keying would restart the whole coroutine on every
     // frame of a drag.
     LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat,
-        autoClockPlacement, autoDatePlacement, depthLayers) {
+        autoClockPlacement, autoDatePlacement, depthLayers, finish) {
         var lastGeometry: Pair<ClockPlacement, ClockPlacement>? = null
         while (true) {
             val wantedClock = ClockPlacement(centerX, top, heightFraction, widthScale)
@@ -542,6 +550,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     faceRenderer.animateEntry = false
                     faceRenderer.color = resolvedColor
                     faceRenderer.weight = weight
+                    faceRenderer.finish = finish
                     faceRenderer.adaptiveColors = ClockPalette.isAdaptive(colorPref)
                     faceRenderer.adaptToSubject = adaptToSubject
                     faceRenderer.autoClockPlacement = autoClockPlacement
@@ -972,6 +981,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 colorPref = colorPref,
                 autoColor = autoColor,
                 onColorSelected = { colorPref = it },
+                resolvedColor = resolvedColor,
+                finish = finish,
+                onFinishChange = { finish = it.sanitized() },
                 pickerOpen = pickerOpen,
                 onTogglePicker = { pickerOpen = !pickerOpen },
                 canEyedrop = wallpaperBitmap != null,
@@ -1000,6 +1012,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     opacity = AtmosphereClockPolicy.DEFAULT_OPACITY
                     frost = AtmosphereClockPolicy.DEFAULT_FROST
                     weight = AtmosphereClockPolicy.DEFAULT_WEIGHT
+                    finish = ClockFinish.DEFAULT
                     setDate(
                         ClockBoxPlacement.dateBesideClock(
                             clock = AtmosphereClockPolicy.DEFAULT_PLACEMENT,
@@ -1063,6 +1076,9 @@ private fun ClockPanel(
     colorPref: Int,
     autoColor: Int?,
     onColorSelected: (Int) -> Unit,
+    resolvedColor: Int,
+    finish: ClockFinish,
+    onFinishChange: (ClockFinish) -> Unit,
     pickerOpen: Boolean,
     onTogglePicker: () -> Unit,
     canEyedrop: Boolean,
@@ -1134,6 +1150,9 @@ private fun ClockPanel(
                         colorPref = colorPref,
                         autoColor = autoColor,
                         onColorSelected = onColorSelected,
+                        resolvedColor = resolvedColor,
+                        finish = finish,
+                        onFinishChange = onFinishChange,
                         pickerOpen = pickerOpen,
                         onTogglePicker = onTogglePicker,
                         canEyedrop = canEyedrop,
@@ -1297,6 +1316,9 @@ private fun ColourTab(
     colorPref: Int,
     autoColor: Int?,
     onColorSelected: (Int) -> Unit,
+    resolvedColor: Int,
+    finish: ClockFinish,
+    onFinishChange: (ClockFinish) -> Unit,
     pickerOpen: Boolean,
     onTogglePicker: () -> Unit,
     canEyedrop: Boolean,
@@ -1374,7 +1396,78 @@ private fun ColourTab(
         color = Color.White.copy(alpha = 0.6f),
         style = MaterialTheme.typography.bodySmall
     )
+    FinishControls(finish = finish, primary = resolvedColor, onFinishChange = onFinishChange)
 }
+
+/**
+ * Second colour, outline or shadow; see ClockFinish. Applied when the face is
+ * redrawn, so it costs nothing while the clock is still.
+ */
+@Composable
+private fun FinishControls(
+    finish: ClockFinish,
+    primary: Int,
+    onFinishChange: (ClockFinish) -> Unit
+) {
+    Spacer(Modifier.height(16.dp))
+    Text(
+        "Finish",
+        color = Color.White.copy(alpha = 0.6f),
+        style = MaterialTheme.typography.labelMedium
+    )
+    Spacer(Modifier.height(6.dp))
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(ClockFill.entries) { fill ->
+            ChoiceChip(
+                label = fill.label,
+                selected = finish.fill == fill,
+                onClick = { onFinishChange(finish.copy(fill = fill)) }
+            )
+        }
+    }
+    if (finish.fill.usesSecondary) {
+        Spacer(Modifier.height(10.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                ColorSwatch(
+                    color = ClockFinish.autoSecondary(finish.fill, primary),
+                    label = "Auto",
+                    selected = finish.secondary == ClockFinish.AUTO_SECONDARY,
+                    onClick = { onFinishChange(finish.copy(secondary = ClockFinish.AUTO_SECONDARY)) }
+                )
+            }
+            items(FINISH_SWATCHES) { colour ->
+                ColorSwatch(
+                    color = colour,
+                    label = "",
+                    selected = finish.secondary == colour,
+                    onClick = { onFinishChange(finish.copy(secondary = colour)) }
+                )
+            }
+        }
+    }
+    if (finish.fill.usesStrength) {
+        Spacer(Modifier.height(8.dp))
+        LabelledSlider(
+            label = finish.fill.strengthLabel,
+            value = finish.strength,
+            valueRange = 0f..1f,
+            onValueChange = { onFinishChange(finish.copy(strength = it)) }
+        )
+    }
+}
+
+/**
+ * Second colours: deep tones for shadows and depth, vivid ones for two-tone
+ * and gradients — unlike the main swatches, which stay light to keep digits
+ * readable.
+ */
+private val FINISH_SWATCHES: List<Int> = listOf(
+    0xFF000000.toInt(), 0xFF1E2230.toInt(), 0xFF2B1B3D.toInt(), 0xFF0F2A3F.toInt(),
+    0xFF3A1A1A.toInt(), 0xFF173225.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF5C8A.toInt(),
+    0xFFFF9F43.toInt(), 0xFFFFD166.toInt(), 0xFF2EC4B6.toInt(), 0xFF4D96FF.toInt(),
+    0xFF9B5DE5.toInt(), 0xFF00F5D4.toInt()
+)
 
 @Composable
 private fun AdjustTab(
