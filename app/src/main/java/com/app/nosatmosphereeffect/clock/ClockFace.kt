@@ -577,6 +577,16 @@ class ClockFaceRenderer(private val context: Context) {
      * scroll). Manual placement is returned as is.
      */
     fun displayedPlacement(uptimeMs: Long): ClockPlacement {
+        val placement = glidingPlacement(uptimeMs)
+        // Tilt parallax: zero unless it is on, the phone is locked and the
+        // wallpaper is showing (see ClockParallax), so this is free otherwise.
+        val dx = ClockParallax.offsetX
+        val dy = ClockParallax.offsetY
+        if (dx == 0f && dy == 0f) return placement
+        return placement.copy(centerX = placement.centerX + dx, top = placement.top + dy)
+    }
+
+    private fun glidingPlacement(uptimeMs: Long): ClockPlacement {
         val target = effectivePlacement
         val previous = easeTo
         if (!autoClockPlacement || previous == null) {

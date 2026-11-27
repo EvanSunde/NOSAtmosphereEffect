@@ -98,7 +98,8 @@ internal class EffectBackends<S : Any, GL : EffectOpenGlRenderer, VK : EffectVul
         context = appContext,
         workerName = "AtmoClock" + label.filter(Char::isLetterOrDigit),
         onTick = ::onClockTick,
-        onColorResolved = ::onClockColorResolved
+        onColorResolved = ::onClockColorResolved,
+        onFrameRequested = ::requestRender
     )
 
     /** The state now. */

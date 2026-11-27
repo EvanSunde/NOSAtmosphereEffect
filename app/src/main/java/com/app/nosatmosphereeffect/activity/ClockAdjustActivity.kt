@@ -258,6 +258,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             )
         )
     }
+    var parallax by remember {
+        mutableStateOf(prefs.getBoolean(AtmosphereClockPolicy.PARALLAX_KEY, false))
+    }
     var finish by remember {
         mutableStateOf(
             ClockFinish.decode(prefs.getString(AtmosphereClockPolicy.FINISH_KEY, null))
@@ -419,6 +422,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             )
             putString(AtmosphereClockPolicy.HOUR_FORMAT_KEY, hourFormat)
             putString(AtmosphereClockPolicy.FINISH_KEY, finish.encode())
+            putBoolean(AtmosphereClockPolicy.PARALLAX_KEY, parallax)
         }
         val update = Intent("com.app.nosatmosphereeffect.UPDATE_CONFIG")
         update.setPackage(context.packageName)
@@ -428,7 +432,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(
         centerX, top, heightFraction, widthScale, heightScale, opacity, frost, weight, style, font,
         showDate, dateCenterX, dateTop, dateHeightFraction, dateWidthScale,
-        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish
+        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish, parallax
     ) {
         delay(350)
         persist()
@@ -987,6 +991,8 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 onResetSize = { resetSelectedSize() },
                 animate = animate,
                 onAnimateChange = { animate = it },
+                parallax = parallax,
+                onParallaxChange = { parallax = it },
                 hourFormat = hourFormat,
                 onHourFormatChange = { hourFormat = it },
                 colorPref = colorPref,
@@ -1087,6 +1093,8 @@ private fun ClockPanel(
     onResetSize: () -> Unit,
     animate: Boolean,
     onAnimateChange: (Boolean) -> Unit,
+    parallax: Boolean,
+    onParallaxChange: (Boolean) -> Unit,
     hourFormat: String,
     onHourFormatChange: (String) -> Unit,
     colorPref: Int,
@@ -1202,6 +1210,8 @@ private fun ClockPanel(
                         onShowDateChange = onShowDateChange,
                         animate = animate,
                         onAnimateChange = onAnimateChange,
+                        parallax = parallax,
+                        onParallaxChange = onParallaxChange,
                         hourFormat = hourFormat,
                         onHourFormatChange = onHourFormatChange,
                         maskFailure = maskFailure,
@@ -1606,6 +1616,8 @@ private fun MoreTab(
     onShowDateChange: (Boolean) -> Unit,
     animate: Boolean,
     onAnimateChange: (Boolean) -> Unit,
+    parallax: Boolean,
+    onParallaxChange: (Boolean) -> Unit,
     hourFormat: String,
     onHourFormatChange: (String) -> Unit,
     maskFailure: SubjectMaskDiagnostics.Failure?,
@@ -1624,6 +1636,12 @@ private fun MoreTab(
         checked = animate,
         onCheckedChange = onAnimateChange,
         subtitle = stringResource(R.string.clock_animate_digits_hint)
+    )
+    SettingSwitchRow(
+        title = "Tilt parallax",
+        checked = parallax,
+        onCheckedChange = onParallaxChange,
+        subtitle = "Lock screen only. The clock drifts slightly as you tilt the phone; the sensor stops when you unlock or the screen turns off."
     )
     Spacer(Modifier.height(6.dp))
     Text(stringResource(R.string.clock_hour_format), color = Color.White, style = MaterialTheme.typography.labelLarge)

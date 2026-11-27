@@ -40,7 +40,9 @@ class ClockRuntime(
      * and the user is actually asking for "auto". Implementations re-apply
      * their state with the new colour and ask for a frame.
      */
-    private val onColorResolved: (Int) -> Unit
+    private val onColorResolved: (Int) -> Unit,
+    /** Asks for one frame without touching the time; used by tilt parallax. */
+    private val onFrameRequested: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val pump = ClockFramePump(appContext) { onTick() }
@@ -77,6 +79,8 @@ class ClockRuntime(
             refreshAutoColor()
         }
         if (resolved.enabled) prewarmGlyphs(resolved)
+        parallaxWanted = resolved.enabled && resolved.parallax
+        syncParallax()
         return resolved
     }
 
@@ -114,6 +118,16 @@ class ClockRuntime(
 
     fun setEngineVisible(visible: Boolean) {
         pump.setVisible(visible)
+        engineVisible = visible
+        syncParallax()
+    }
+
+    @Volatile private var parallaxWanted = false
+    @Volatile private var engineVisible = false
+
+    private fun syncParallax() {
+        if (closed) return
+        ClockParallax.update(this, appContext, parallaxWanted, engineVisible, onFrameRequested)
     }
 
     /**
@@ -131,6 +145,7 @@ class ClockRuntime(
 
     fun close() {
         closed = true
+        ClockParallax.remove(this)
         pump.close()
         if (colorWorkerStarted) colorWorker.shutdownNow()
     }

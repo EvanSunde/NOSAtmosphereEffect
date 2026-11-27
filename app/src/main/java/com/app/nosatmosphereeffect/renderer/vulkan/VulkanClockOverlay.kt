@@ -75,6 +75,7 @@ internal class VulkanClockOverlay(
         }
         val box = uploader.faceBox
         val placement = uploader.effectivePlacement
+        reportedPlacement = placement
         return state.copy(
             centerX = placement.centerX,
             top = placement.top,
@@ -217,8 +218,15 @@ internal class VulkanClockOverlay(
         // digit animation would freeze part-way and the time would only change
         // when something unrelated triggered a draw.
         if (uploader.isAnimating()) requestRender()
-        return changed
+        // The hosts refresh the clock's rectangle only when this reports a
+        // change. An auto-placement glide or parallax moves the rectangle
+        // without a new face, so report that too or Vulkan would jump.
+        val moved = uploader.hasUploadedFace && uploader.effectivePlacement != reportedPlacement
+        return changed || moved
     }
+
+    /** The placement last handed to a host through [withFaceMetrics]. */
+    @Volatile private var reportedPlacement: com.app.nosatmosphereeffect.clock.ClockPlacement? = null
 
     /**
      * Call after a surface reset: the new surface's descriptor set has no clock

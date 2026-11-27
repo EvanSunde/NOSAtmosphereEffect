@@ -354,6 +354,24 @@ internal class VulkanAtmosphereHost(
             } else {
                 Log.w(TAG, "Unable to upload the Vulkan Atmosphere clock texture")
             }
+        } else if (clockTexture.hasUploadedFace) {
+            // The face is unchanged but its rectangle may still be moving: an
+            // auto-placement glide or parallax moves only the placement, which
+            // used to reach the shader only with the next upload, so on
+            // Vulkan the clock jumped instead of gliding.
+            val placement = clockTexture.effectivePlacement
+            if (placement != uploadedPlacement) {
+                uploadedPlacement = placement
+                updateEffectState {
+                    it.copy(
+                        clockCenterX = placement.centerX,
+                        clockTop = placement.top,
+                        clockHeight = placement.height,
+                        clockHeightScale = 1f,
+                        clockWidthScale = placement.widthScale
+                    )
+                }
+            }
         }
 
         // A static wallpaper produces no frames on its own, so without this

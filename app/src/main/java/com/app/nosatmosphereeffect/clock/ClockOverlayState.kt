@@ -73,6 +73,8 @@ data class ClockOverlayState(
     val weight: Float = AtmosphereClockPolicy.DEFAULT_WEIGHT,
     /** Second colour, outline or shadow worked into the face; see [ClockFinish]. */
     val finish: ClockFinish = ClockFinish.DEFAULT,
+    /** Tilt parallax on the lock screen; see [ClockParallax]. */
+    val parallax: Boolean = false,
     /** The stored preference; may be [ClockPalette.AUTO]. */
     val requestedColor: Int = AtmosphereClockPolicy.DEFAULT_COLOR,
     /** Already resolved — never [ClockPalette.AUTO]. */

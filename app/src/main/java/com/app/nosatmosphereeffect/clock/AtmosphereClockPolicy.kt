@@ -78,6 +78,8 @@ object AtmosphereClockPolicy {
     const val WEIGHT_KEY = "atmosphere_clock_weight"
     /** [ClockFinish.encode]d: fill, second colour, strength. */
     const val FINISH_KEY = "atmosphere_clock_finish"
+    /** Tilt parallax on the lock screen; see ClockParallax. */
+    const val PARALLAX_KEY = "atmosphere_clock_parallax"
     /**
      * Stored as an ARGB int. [ClockPalette.AUTO] (0) means "follow the
      * wallpaper", which is the default — a plain white clock reads as pasted
@@ -220,6 +222,7 @@ object AtmosphereClockPolicy {
         FROST_KEY,
         WEIGHT_KEY,
         FINISH_KEY,
+        PARALLAX_KEY,
         OPACITY_KEY
     )
 

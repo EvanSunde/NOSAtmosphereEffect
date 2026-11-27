@@ -117,6 +117,7 @@ object ClockPreferences {
             finish = ClockFinish.decode(
                 preferences.readString(AtmosphereClockPolicy.FINISH_KEY, "")
             ),
+            parallax = preferences.readBoolean(AtmosphereClockPolicy.PARALLAX_KEY, false),
             requestedColor = requestedColor,
             // Left unresolved on purpose: deriving the wallpaper tint decodes
             // an image and runs Palette, which must not happen wherever this
