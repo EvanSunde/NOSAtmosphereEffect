@@ -531,6 +531,8 @@ class ClockFaceRenderer(private val context: Context) {
             if (field != value) {
                 field = value
                 adaptiveFace.bendScale = value.level.bend
+                pushAdaptation()
+                splitKey = null
                 placementKey = null
                 lookKey = null
                 if (!value.level.reshapes) lookStacked = null
@@ -635,6 +637,159 @@ class ClockFaceRenderer(private val context: Context) {
         applyLook(animate = true)
     }
 
+    // ------------------------------------------------------ layout memory
+
+    /** This photo's saved choices, if any; see [ClockLayoutMemory]. */
+    var layoutRecord: ClockLayoutMemory.Record? = null
+        private set
+    private var recordRevision = Int.MIN_VALUE
+    private var recordVersion = Int.MIN_VALUE
+
+    /** The photo's signature, for the editor to save choices against. */
+    val sceneFingerprint: ByteArray? get() = sceneSource.scene?.fingerprint
+
+    /** The layout as drawn now, for "Keep this layout". */
+    fun currentLayout(): ClockLayoutMemory.Kept = ClockLayoutMemory.Kept(
+        placement = effectivePlacement,
+        composition = adaptiveFace.decidedComposition,
+        split = adaptiveSplit
+    )
+
+    /** The adaptation with this photo's layout choices folded in. */
+    private val effectiveAdaptation: ClockAdaptation
+        get() {
+            val record = layoutRecord ?: return adaptation
+            val kept = record.kept
+            val forced = kept?.composition?.takeIf { kept.split.not() }
+                ?: kept?.let { ClockAdaptation.Composition.SPLIT }
+                ?: ClockLayoutVariants.composition(record.variant)
+            return if (forced == null) adaptation else adaptation.copy(
+                composition = forced,
+                // A kept or chosen split is the user's own pick.
+                keepTogether = adaptation.keepTogether && forced != ClockAdaptation.Composition.SPLIT
+            )
+        }
+
+    private val avoidAreas: List<ClockBoxRect>
+        get() = layoutRecord?.avoid ?: emptyList()
+
+    private fun pushAdaptation() {
+        val effective = effectiveAdaptation
+        adaptiveFace.composition = effective.composition
+        adaptiveFace.keepTogether = effective.keepTogether
+        adaptiveFace.pin = effective.pin
+    }
+
+    /** Looks the photo up again when it or the saved choices change. */
+    private fun refreshLayoutRecord() {
+        val revision = sceneSource.revision
+        val version = ClockLayoutMemory.version
+        if (revision == recordRevision && version == recordVersion) return
+        recordRevision = revision
+        recordVersion = version
+        val record = ClockLayoutMemory.find(context, sceneSource.scene?.fingerprint)
+        if (record == layoutRecord) return
+        layoutRecord = record
+        pushAdaptation()
+        placementKey = null
+        splitKey = null
+        lookKey = null
+    }
+
+    // ------------------------------------------------------------- split
+
+    /** Whether the one-row Adaptive face is drawn split around the subject. */
+    private val adaptiveSplit: Boolean
+        get() = adaptiveFace.split && !style.stacked
+
+    /** The split layout's gap, as fractions of its box's width. */
+    private val splitHole: ClosedFloatingPointRange<Float> =
+        AdaptiveClockGlyphs.slotLeft(2, true) / AdaptiveClockGlyphs.SPLIT_WIDTH..
+            AdaptiveClockGlyphs.slotLeft(3, true) / AdaptiveClockGlyphs.SPLIT_WIDTH
+
+    private data class SplitKey(
+        val revision: Int,
+        val scroll: Int,
+        val style: ClockStyle,
+        val adaptation: ClockAdaptation,
+        val auto: Boolean,
+        val screenAspect: Float
+    )
+    private var splitKey: SplitKey? = null
+
+    /**
+     * Splits hours and minutes around the subject when that frames it better
+     * than one row would: chosen with [ClockAdaptation.Composition.SPLIT],
+     * judged per photo with AUTO, never with "keep time together".
+     */
+    private fun updateSplit() {
+        val adaptation = effectiveAdaptation
+        val eligible = style.adaptsToSubject && !style.stacked && autoClockPlacement &&
+            adaptation.allowsSplit
+        if (!eligible) {
+            setSplit(false)
+            return
+        }
+        val key = SplitKey(
+            sceneSource.revision, (scrollOffsetX * 24f).roundToInt(), userStyle, adaptation,
+            autoClockPlacement, screenAspect
+        )
+        if (key == splitKey) return
+        splitKey = key
+        if (adaptation.composition == ClockAdaptation.Composition.SPLIT) {
+            setSplit(true)
+            return
+        }
+        val scene = sceneSource.scene
+        if (scene?.subjectKnown != true) {
+            setSplit(false)
+            return
+        }
+        val view = sceneViewport(scene)
+        fun score(split: Boolean): Pair<Float, Float> {
+            val width = AdaptiveClockGlyphs.boxWidth(false, split)
+            val height = AdaptiveClockGlyphs.boxHeight(false)
+            val aspect = width / height
+            val placement = AutoClockPlacement.choose(
+                adaptation.preferred(AtmosphereClockPolicy.DEFAULT_PLACEMENT), scene, view, screenAspect, aspect,
+                sideTravel = (ClockContour.MAX_OVERHANG + AdaptiveClockFace.GLIDE_UNITS + AdaptiveClockFace.SPREAD_UNITS) / width,
+                topTravel = AdaptiveClockFace.SPREAD_UNITS / height,
+                bottomTravel = (AdaptiveClockFace.overshootUnits(false) + AdaptiveClockFace.GLIDE_UNITS +
+                    AdaptiveClockFace.SPREAD_UNITS) / height,
+                reserveDate = showDate && autoDatePlacement,
+                allowGrow = adaptation.grows || userFinish.adaptsEverything,
+                maxGrow = adaptation.level.maxGrow,
+                hole = if (split) splitHole else null
+            )
+            val box = ClockBoxPlacement.contentBox(placement, aspect, screenAspect)
+            val digits = AutoClockPlacement.coverage(box, scene, view, if (split) splitHole else null)
+            // How much of the subject the gap actually frames.
+            val framed = if (split) {
+                val gap = box.copy(
+                    left = box.left + splitHole.start * box.width,
+                    right = box.left + splitHole.endInclusive * box.width
+                )
+                AutoClockPlacement.coverage(gap, scene, view)
+            } else 0f
+            return ClockAutoLook.spaceScore(box.width * if (split) 0.72f else 1f, box.height, digits) to framed
+        }
+        val (row, _) = score(false)
+        val (splitScore, framed) = score(true)
+        // Split only when the gap really holds the subject and the digits
+        // get clearly more room than one row would.
+        val wasSplit = adaptiveFace.split
+        val bar = if (wasSplit) 1f else SPLIT_ADVANTAGE
+        setSplit(framed >= SPLIT_MIN_FRAMED && splitScore > row * bar)
+    }
+
+    private fun setSplit(value: Boolean) {
+        if (adaptiveFace.split == value) return
+        adaptiveFace.split = value
+        placementKey = null
+        lookKey = null
+        invalidateLayout()
+    }
+
     /** How much clear room the Adaptive face gets in one shape; see [ClockAutoLook.spaceScore]. */
     private fun shapeScore(stacked: Boolean, scene: ClockScene): Float {
         val boxWidth = AdaptiveClockGlyphs.boxWidth(stacked)
@@ -685,7 +840,10 @@ class ClockFaceRenderer(private val context: Context) {
      * Everything particular to the Adaptive face. Held whatever the style, so
      * the scene it collects is already there when the user switches to it.
      */
-    private val adaptiveFace = AdaptiveClockFace()
+    private val adaptiveFace = AdaptiveClockFace().also {
+        // Faces in each new photo are kept clear (Play build; none on F-Droid).
+        it.sceneSource.faceLocator = com.app.nosatmosphereeffect.subject.FaceLocator(context)
+    }
 
     /**
      * What is behind the clock, for the Adaptive face. Renderers hand this to
@@ -749,13 +907,13 @@ class ClockFaceRenderer(private val context: Context) {
 
     private val currentContentAspect: Float
         get() = if (style.adaptsToSubject) {
-            AdaptiveClockGlyphs.boxWidth(style.stacked) / AdaptiveClockGlyphs.boxHeight(style.stacked)
+            AdaptiveClockGlyphs.boxWidth(style.stacked, adaptiveSplit) / AdaptiveClockGlyphs.boxHeight(style.stacked)
         } else layout?.contentAspect ?: 1f
 
     private val sideTravel: Float
         get() = if (style.adaptsToSubject) {
             (ClockContour.MAX_OVERHANG + AdaptiveClockFace.GLIDE_UNITS + AdaptiveClockFace.SPREAD_UNITS) /
-                AdaptiveClockGlyphs.boxWidth(style.stacked)
+                AdaptiveClockGlyphs.boxWidth(style.stacked, adaptiveSplit)
         } else 0.04f
     private val topTravel: Float
         get() = if (style.adaptsToSubject) {
@@ -848,7 +1006,11 @@ class ClockFaceRenderer(private val context: Context) {
             autoClockPlacement, reserveDate
         )
         if (key == placementKey) return placementResult
-        placementResult = if (autoClockPlacement) {
+        val kept = layoutRecord?.kept?.takeIf { autoClockPlacement }
+        placementResult = if (kept != null) {
+            // "Keep this layout": exactly where it was, just fitted to the screen.
+            AutoClockPlacement.fit(kept.placement, screenAspect, contentAspect, sideTravel, topTravel, bottomTravel)
+        } else if (autoClockPlacement) {
             AutoClockPlacement.choose(key.preferred, scene, sceneViewport(scene), screenAspect,
                 contentAspect, sideTravel, topTravel, bottomTravel, reserveDate,
                 allowGrow = userFinish.adaptsEverything || adaptation.grows,
@@ -857,7 +1019,10 @@ class ClockFaceRenderer(private val context: Context) {
                 inkLuma = if (userFinish.adaptsEverything) null else ClockColor.luma(userColor),
                 maxGrow = if (userFinish.adaptsEverything) {
                     max(adaptation.level.maxGrow, 1.3f)
-                } else adaptation.level.maxGrow)
+                } else adaptation.level.maxGrow,
+                hole = if (style.adaptsToSubject && adaptiveSplit) splitHole else null,
+                avoid = avoidAreas,
+                rank = ClockLayoutVariants.placementRank(layoutRecord?.variant ?: 0))
         } else {
             AutoClockPlacement.fit(key.preferred, screenAspect, contentAspect,
                 sideTravel, topTravel, bottomTravel, minTop = if (reserveDate) 0.102f else 0.035f)
@@ -1125,7 +1290,7 @@ class ClockFaceRenderer(private val context: Context) {
     /** The digits' box on screen, which the Adaptive face measures against. */
     private fun adaptiveScreenBox(): ClockBoxRect = ClockBoxPlacement.contentBox(
         placement = effectivePlacement,
-        contentAspect = AdaptiveClockGlyphs.boxWidth(style.stacked) /
+        contentAspect = AdaptiveClockGlyphs.boxWidth(style.stacked, adaptiveSplit) /
             AdaptiveClockGlyphs.boxHeight(style.stacked),
         screenAspect = screenAspect
     )
@@ -1160,6 +1325,8 @@ class ClockFaceRenderer(private val context: Context) {
         uptimeMs: Long,
         minimumIntervalMs: Long = 0L
     ): Bitmap? {
+        refreshLayoutRecord()
+        updateSplit()
         updateLook(nowMillis)
         // The cross-fade is an animation like any other: isAnimating keeps
         // frames coming and the frame cap still applies to the redraws.
@@ -1314,6 +1481,8 @@ class ClockFaceRenderer(private val context: Context) {
     }
 
     fun release() {
+        adaptiveFace.sceneSource.faceLocator?.close()
+        adaptiveFace.sceneSource.faceLocator = null
         // The atlas is shared and outlives this renderer; see ClockGlyphAtlas.
         bitmap?.recycle()
         bitmap = null
@@ -1459,7 +1628,7 @@ class ClockFaceRenderer(private val context: Context) {
         if (currentRows.isEmpty()) return true
         val width = target.width
         val height = target.height
-        val unitPx = face.digitsWidth / AdaptiveClockGlyphs.boxWidth(style.stacked)
+        val unitPx = face.digitsWidth / AdaptiveClockGlyphs.boxWidth(style.stacked, adaptiveSplit)
         // The whole clock, date included, drifts the last little way home as
         // it arrives. It comes from the side of the screen's middle — from
         // below, and in from whichever side the middle is — so the drift
@@ -1781,7 +1950,7 @@ class ClockFaceRenderer(private val context: Context) {
             RowLayout(
                 slots = slots,
                 width = if (adaptive) {
-                    AdaptiveClockGlyphs.boxWidth(style.stacked) * unit
+                    AdaptiveClockGlyphs.boxWidth(style.stacked, adaptiveSplit) * unit
                 } else {
                     slots.sumOf { it.advance.toDouble() }.toFloat()
                 }
@@ -2222,6 +2391,10 @@ class ClockFaceRenderer(private val context: Context) {
         const val MAX_INCOMPLETE_RETRIES = 4
         /** Floor on the Adaptive face's animation frame interval (~30 fps). */
         const val ADAPTIVE_MIN_INTERVAL_MS = 33L
+        /** A split must give the digits this much more room than one row. */
+        const val SPLIT_ADVANTAGE = 1.2f
+        /** ...and its gap must hold at least this much subject. */
+        const val SPLIT_MIN_FRAMED = 0.18f
         /** How long the colour takes to flow to a new photo's. */
         const val INK_FADE_MS = 600L
         /** How long an auto-placement move glides. */

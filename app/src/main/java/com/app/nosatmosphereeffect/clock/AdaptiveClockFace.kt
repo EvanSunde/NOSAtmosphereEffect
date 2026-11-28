@@ -3,6 +3,7 @@ package com.app.nosatmosphereeffect.clock
 import android.graphics.Color
 import androidx.core.graphics.ColorUtils
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -73,6 +74,56 @@ internal class AdaptiveClockFace {
             }
         }
     var depthLayers = ClockDepthLayers.FRONT
+
+    /**
+     * Hours on the left, minutes on the right, with a wide gap between for
+     * the subject (one-row face only); see [AdaptiveClockGlyphs.SPLIT_GAP].
+     */
+    var split: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                reset()
+            }
+        }
+
+    /**
+     * How the digits sit around the subject: FLAT hangs every digit from the
+     * top line; STEPPED sinks each digit into the free space under it, so its
+     * top and its end both follow the skyline; ARCH lowers the outer digits
+     * so the tops curve over a rounded subject; AUTO picks per photo. SPLIT is
+     * a layout, set through [split]; here it behaves as AUTO.
+     */
+    var composition: ClockAdaptation.Composition = ClockAdaptation.Composition.FLAT
+        set(value) {
+            if (field != value) {
+                field = value
+                fitKey = null
+            }
+        }
+
+    /** Hours and minutes may each sink by their own amount unless this is set. */
+    var keepTogether: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                fitKey = null
+            }
+        }
+
+    /** A half that stays on the top line; see [ClockAdaptation.Pin]. */
+    var pin: ClockAdaptation.Pin = ClockAdaptation.Pin.NONE
+        set(value) {
+            if (field != value) {
+                field = value
+                fitKey = null
+            }
+        }
+
+    /** The composition the last fit used, for the editor to show. */
+    var decidedComposition: ClockAdaptation.Composition = ClockAdaptation.Composition.FLAT
+        private set
+
     private var depthGrid: ClockDepthGrid? = null
     private var hoursBehind = false
     private var minutesBehind = false
@@ -127,6 +178,11 @@ internal class AdaptiveClockFace {
     private val motionTo = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT) { AdaptiveClockGlyphs.MIN_HEIGHT }
     private val motionStart = LongArray(AdaptiveClockGlyphs.SLOT_COUNT)
     private val targets = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT) { AdaptiveClockGlyphs.MIN_HEIGHT }
+    // How far each lane hangs below the top line, in digit widths, moving on
+    // the same clock as its length so a step or an arch flows into place.
+    private val dropFrom = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT)
+    private val dropTo = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT)
+    private val dropTargets = FloatArray(AdaptiveClockGlyphs.SLOT_COUNT)
 
     private val contours = Array(AdaptiveClockGlyphs.SLOT_COUNT) { ClockContour.NEUTRAL }
     private val previousContours = contours.copyOf()
@@ -185,9 +241,11 @@ internal class AdaptiveClockFace {
             for (slot in 0 until laneCount) {
                 if (firstFit || !animate) {
                     snap(slot, targets[slot])
-                } else if (targets[slot] != motionTo[slot]) {
+                } else if (targets[slot] != motionTo[slot] || dropTargets[slot] != dropTo[slot]) {
                     motionFrom[slot] = heightAt(slot, uptimeMs)
+                    dropFrom[slot] = dropAt(slot, uptimeMs)
                     motionTo[slot] = targets[slot]
+                    dropTo[slot] = dropTargets[slot]
                     motionStart[slot] = uptimeMs
                 }
             }
@@ -200,6 +258,10 @@ internal class AdaptiveClockFace {
                 for (slot in 0 until laneCount) {
                     motionFrom[slot] = shortest
                     motionTo[slot] = targets[slot]
+                    // Every digit arrives from the top line and steps down
+                    // into its place with its stretch.
+                    dropFrom[slot] = 0f
+                    dropTo[slot] = dropTargets[slot]
                     motionStart[slot] = entry
                 }
                 glideStartUptimeMs = entry
@@ -313,13 +375,17 @@ internal class AdaptiveClockFace {
         if (!stacked) {
             val row = time.firstOrNull() ?: return
             for (slot in 0 until AdaptiveClockGlyphs.SLOT_COUNT) {
-                val left = originX + AdaptiveClockGlyphs.slotLeft(slot) * unitPx
+                // The split layout has a gap where the colon would be.
+                if (split && slot == 2) continue
+                val slotLeft = AdaptiveClockGlyphs.slotLeft(slot, split)
+                val left = originX + slotLeft * unitPx
+                val drop = dropAt(slot, uptimeMs)
                 paintSlot(
                     pixels, stride, rows, row.getOrNull(slot), outgoing?.firstOrNull()?.getOrNull(slot),
-                    change(slot), left, originY, 0f, unitPx, heightAt(slot, uptimeMs), stroke, colorAt,
+                    change(slot), left, originY + drop * unitPx, drop, unitPx, heightAt(slot, uptimeMs), stroke, colorAt,
                     contourAt(slot, uptimeMs), heightAt(slot, uptimeMs),
                     if (slot < 2 && hoursBehind || slot > 2 && minutesBehind) depthGrid else null,
-                    AdaptiveClockGlyphs.slotLeft(slot) + glideUnitsX, glideUnitsY
+                    slotLeft + glideUnitsX, glideUnitsY
                 )
             }
             return
@@ -329,11 +395,12 @@ internal class AdaptiveClockFace {
             val (upper, lower) = AdaptiveClockGlyphs.stackSplit(length)
             val contour = contourAt(column, uptimeMs)
             val left = originX + AdaptiveClockGlyphs.laneLeft(true, column) * unitPx
-            val lowerTop = upper + AdaptiveClockGlyphs.STACK_GAP
+            val drop = dropAt(column, uptimeMs)
+            val lowerTop = drop + upper + AdaptiveClockGlyphs.STACK_GAP
             paintSlot(
                 pixels, stride, rows, time.getOrNull(0)?.getOrNull(column),
                 outgoing?.getOrNull(0)?.getOrNull(column), change(column),
-                left, originY, 0f, unitPx, upper, stroke, colorAt, contour, length,
+                left, originY + drop * unitPx, drop, unitPx, upper, stroke, colorAt, contour, length,
                 depthGrid.takeIf { hoursBehind }, AdaptiveClockGlyphs.laneLeft(true, column) + glideUnitsX,
                 glideUnitsY
             )
@@ -409,7 +476,19 @@ internal class AdaptiveClockFace {
     private fun snap(slot: Int, height: Float) {
         motionFrom[slot] = height
         motionTo[slot] = height
+        dropFrom[slot] = dropTargets[slot]
+        dropTo[slot] = dropTargets[slot]
         motionStart[slot] = 0L
+    }
+
+    private fun dropAt(slot: Int, uptimeMs: Long): Float {
+        val from = dropFrom[slot]
+        val to = dropTo[slot]
+        if (from == to) return to
+        val elapsed = uptimeMs - motionStart[slot]
+        if (elapsed >= MOTION_MS) return to
+        if (elapsed <= 0L) return from
+        return from + (to - from) * motionCurve(elapsed)
     }
 
     private fun heightAt(slot: Int, uptimeMs: Long): Float {
@@ -441,7 +520,7 @@ internal class AdaptiveClockFace {
             return false
         }
         for (slot in 0 until laneCount) {
-            if (motionFrom[slot] != motionTo[slot] &&
+            if ((motionFrom[slot] != motionTo[slot] || dropFrom[slot] != dropTo[slot]) &&
                 uptimeMs - motionStart[slot] < MOTION_MS
             ) {
                 return false
@@ -466,7 +545,11 @@ internal class AdaptiveClockFace {
         centerCrop = centerCropScene,
         stacked = stacked,
         adapt = adaptToSubject,
-        layers = depthLayers
+        layers = depthLayers,
+        split = split,
+        composition = composition,
+        together = keepTogether,
+        pin = pin
     )
 
     private fun viewport(scene: ClockScene, screenAspect: Float): ClockSceneViewport =
@@ -492,15 +575,17 @@ internal class AdaptiveClockFace {
         val scene = sceneSource.scene
         val shortest = AdaptiveClockGlyphs.laneMin(stacked)
         updateDepth(box, scene, screenAspect)
+        dropTargets.fill(0f)
+        decidedComposition = ClockAdaptation.Composition.FLAT
         if (!adaptToSubject) {
             contours.fill(ClockContour.NEUTRAL)
             // Adapting is off: as if the photo had no subject at all.
             for (lane in 0 until laneCount) {
                 targets[lane] = AdaptiveClockFit.digitHeight(
-                    slotLeft = AdaptiveClockGlyphs.laneLeft(stacked, lane),
-                    slotWidth = AdaptiveClockGlyphs.laneWidth(stacked, lane),
+                    slotLeft = AdaptiveClockGlyphs.laneLeft(stacked, lane, split),
+                    slotWidth = AdaptiveClockGlyphs.laneWidth(stacked, lane, split),
                     box = box,
-                    boxWidthUnits = AdaptiveClockGlyphs.boxWidth(stacked),
+                    boxWidthUnits = AdaptiveClockGlyphs.boxWidth(stacked, split),
                     boxHeightUnits = AdaptiveClockGlyphs.boxHeight(stacked),
                     minLength = shortest,
                     subjectAt = { _, _ -> 0f }
@@ -514,13 +599,19 @@ internal class AdaptiveClockFace {
             return
         }
         val view = viewport(scene, screenAspect)
-        val boxWidth = AdaptiveClockGlyphs.boxWidth(stacked)
+        val boxWidth = AdaptiveClockGlyphs.boxWidth(stacked, split)
         val boxHeight = AdaptiveClockGlyphs.boxHeight(stacked)
         val unitX = box.width / boxWidth
         val unitY = box.height / boxHeight
         for (lane in 0 until laneCount) {
-            val left = AdaptiveClockGlyphs.laneLeft(stacked, lane)
-            val width = AdaptiveClockGlyphs.laneWidth(stacked, lane)
+            val left = AdaptiveClockGlyphs.laneLeft(stacked, lane, split)
+            val width = AdaptiveClockGlyphs.laneWidth(stacked, lane, split)
+            // The split layout's gap holds the subject; nothing is drawn there.
+            if (split && !stacked && lane == 2) {
+                targets[lane] = shortest
+                contours[lane] = ClockContour.NEUTRAL
+                continue
+            }
             fun fitLength(warp: ClockContour): Float =
                 if (!scene.subjectKnown) shortest else AdaptiveClockFit.digitHeight(
                     slotLeft = left, slotWidth = width, box = box,
@@ -545,6 +636,93 @@ internal class AdaptiveClockFace {
                 else if (lane < 2) hoursBehind else lane > 2 && minutesBehind
             if (hasBehind) targets[lane] += (boxHeight - targets[lane]) * 0.62f
         }
+        if (scene.subjectKnown) compose(shortest, boxHeight)
+    }
+
+    /**
+     * Turns the fitted lengths into the composition: each lane's [dropTargets]
+     * (how far below the top line it starts) and its length from there, so
+     * its end stays exactly where the fit put it, clear of the subject.
+     */
+    private fun compose(shortest: Float, boxHeight: Float) {
+        val lanes = laneCount
+        // How far each lane could sink and still keep its natural length.
+        val room = FloatArray(lanes) { lane -> (targets[lane] - shortest).coerceAtLeast(0f) }
+        val digitLanes = if (stacked) intArrayOf(0, 1) else intArrayOf(0, 1, 3, 4)
+        val chosen = if (composition == ClockAdaptation.Composition.AUTO ||
+            composition == ClockAdaptation.Composition.SPLIT
+        ) autoComposition(digitLanes) else composition
+        decidedComposition = if (split) ClockAdaptation.Composition.SPLIT else chosen
+        val strength = bendScale.coerceIn(0.4f, 1.4f)
+        val drops = FloatArray(lanes)
+        when (chosen) {
+            ClockAdaptation.Composition.STEPPED -> for (lane in 0 until lanes) {
+                drops[lane] = room[lane] * STEP_SHARE * strength
+            }
+            ClockAdaptation.Composition.ARCH -> {
+                val width = AdaptiveClockGlyphs.boxWidth(stacked, split)
+                for (lane in 0 until lanes) {
+                    val centre = AdaptiveClockGlyphs.laneLeft(stacked, lane, split) +
+                        AdaptiveClockGlyphs.laneWidth(stacked, lane, split) / 2f
+                    val offset = (centre / width - 0.5f) * 2f
+                    drops[lane] = ARCH_DEPTH * strength * offset * offset
+                }
+            }
+            else -> Unit
+        }
+        // Independent halves: hours and minutes each sink as a group into the
+        // open space under them, so the two can sit at different heights.
+        if (!keepTogether && !stacked) {
+            val hours = min(room[0], room[1]) * HALF_SHARE * strength
+            val minutes = min(room[3], room[4]) * HALF_SHARE * strength
+            drops[0] += hours
+            drops[1] += hours
+            drops[3] += minutes
+            drops[4] += minutes
+        }
+        if (!stacked) {
+            when (pin) {
+                ClockAdaptation.Pin.HOURS -> { drops[0] = 0f; drops[1] = 0f }
+                ClockAdaptation.Pin.MINUTES -> { drops[3] = 0f; drops[4] = 0f }
+                ClockAdaptation.Pin.NONE -> Unit
+            }
+            // The colon sits between the two halves.
+            drops[2] = (drops[1] + drops[3]) / 2f
+        }
+        // Together, the halves never step far apart.
+        if (keepTogether && !stacked) {
+            val hours = (drops[0] + drops[1]) / 2f
+            val minutes = (drops[3] + drops[4]) / 2f
+            val excess = abs(hours - minutes) - TOGETHER_LIMIT
+            if (excess > 0f) {
+                val lower = if (hours > minutes) intArrayOf(0, 1) else intArrayOf(3, 4)
+                for (lane in lower) drops[lane] -= excess
+            }
+        }
+        for (lane in 0 until lanes) {
+            // Never so far that the digit would drop below its natural length.
+            val drop = drops[lane].coerceIn(0f, room[lane])
+            dropTargets[lane] = drop
+            targets[lane] = (targets[lane] - drop).coerceIn(shortest, boxHeight)
+        }
+    }
+
+    /** Reads the fitted lengths for the shape of what is under the clock. */
+    private fun autoComposition(digitLanes: IntArray): ClockAdaptation.Composition {
+        var longest = 0f
+        var shortest = Float.MAX_VALUE
+        for (lane in digitLanes) {
+            longest = max(longest, targets[lane])
+            shortest = min(shortest, targets[lane])
+        }
+        if (longest - shortest < FLAT_SPREAD) return ClockAdaptation.Composition.FLAT
+        if (stacked) return ClockAdaptation.Composition.STEPPED
+        // A rounded subject under the middle (a head, a hill): the inner digits
+        // are cut shorter than the outer ones on both sides.
+        val outer = min(targets[0], targets[4])
+        val inner = max(targets[1], targets[3])
+        return if (outer - inner > ARCH_SPREAD) ClockAdaptation.Composition.ARCH
+        else ClockAdaptation.Composition.STEPPED
     }
 
     private fun updateDepth(box: ClockBoxRect, scene: ClockScene?, screenAspect: Float) {
@@ -570,7 +748,7 @@ internal class AdaptiveClockFace {
         minutesBehind = depthLayers.hidesMinutes(hourCoverage, minuteCoverage, wasHidden = minutesBehind)
         if (hoursBehind || minutesBehind) {
             depthGrid = ClockDepthGrid.build(
-                box, AdaptiveClockGlyphs.boxWidth(stacked), AdaptiveClockGlyphs.boxHeight(stacked), scene, view
+                box, AdaptiveClockGlyphs.boxWidth(stacked, split), AdaptiveClockGlyphs.boxHeight(stacked), scene, view
             )
         }
     }
@@ -754,7 +932,11 @@ internal class AdaptiveClockFace {
         val centerCrop: Boolean,
         val stacked: Boolean,
         val adapt: Boolean,
-        val layers: ClockDepthLayers
+        val layers: ClockDepthLayers,
+        val split: Boolean,
+        val composition: ClockAdaptation.Composition,
+        val together: Boolean,
+        val pin: ClockAdaptation.Pin
     )
 
     private fun quantize(value: Float): Int = (value * 512f).roundToInt()
@@ -842,6 +1024,19 @@ internal class AdaptiveClockFace {
         private const val MORPH_OUT = 0.55f
         /** Where in a digit change the new digit starts growing. */
         private const val MORPH_IN_START = 0.3f
+        /** Share of a lane's spare length it sinks by when STEPPED. */
+        private const val STEP_SHARE = 0.55f
+        /** How far, in digit widths, the outermost digits sink when ARCH. */
+        private const val ARCH_DEPTH = 1.1f
+        /** Share of a half's spare length it sinks by when the halves are independent. */
+        private const val HALF_SHARE = 0.5f
+        /** Together, the two halves' drops differ by at most this, in digit widths. */
+        private const val TOGETHER_LIMIT = 0.35f
+        /** Lengths closer than this read as nothing under the clock: FLAT. */
+        private const val FLAT_SPREAD = 0.35f
+        /** Outer digits this much longer than the inner ones read as a dome: ARCH. */
+        private const val ARCH_SPREAD = 0.3f
+
         /** How much of a digit's stretch a change squashes away, 0..1. */
         private const val MORPH_SQUASH = 0.7f
 

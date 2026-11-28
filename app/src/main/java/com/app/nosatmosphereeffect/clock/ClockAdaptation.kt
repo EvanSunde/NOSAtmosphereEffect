@@ -6,8 +6,37 @@ package com.app.nosatmosphereeffect.clock
  */
 data class ClockAdaptation(
     val level: Level = Level.BALANCED,
-    val size: Size = Size.MEDIUM
+    val size: Size = Size.MEDIUM,
+    /** How the Adaptive digits are arranged around the photo; see [Composition]. */
+    val composition: Composition = Composition.AUTO,
+    /**
+     * Keeps hours and minutes reading as one time: no split layout, and the
+     * two halves never step far apart.
+     */
+    val keepTogether: Boolean = false,
+    /** A half that stays on the top line while the rest adapts. */
+    val pin: Pin = Pin.NONE
 ) {
+    /**
+     * How the Adaptive digits sit around the subject. AUTO chooses per photo:
+     * SPLIT when the subject stands where a gap between hours and minutes can
+     * hold it, ARCH over a rounded subject such as a head, STEPPED along an
+     * uneven skyline, FLAT when nothing reaches the clock.
+     */
+    enum class Composition(val id: String, val label: String) {
+        AUTO("auto", "Auto"),
+        FLAT("flat", "Flat"),
+        STEPPED("stepped", "Stepped"),
+        ARCH("arch", "Arch"),
+        SPLIT("split", "Split")
+    }
+
+    enum class Pin(val id: String, val label: String) {
+        NONE("none", "Nothing"),
+        HOURS("hours", "Hours"),
+        MINUTES("minutes", "Minutes")
+    }
+
     enum class Level(
         val id: String,
         val label: String,
@@ -32,7 +61,12 @@ data class ClockAdaptation(
     /** Auto placement may grow the clock at all. */
     val grows: Boolean get() = level.maxGrow > 1f
 
-    fun encode(): String = "${level.id};${size.id}"
+    fun encode(): String =
+        "${level.id};${size.id};${composition.id};${if (keepTogether) 1 else 0};${pin.id}"
+
+    /** Whether the split layout may be used at all. */
+    val allowsSplit: Boolean
+        get() = !keepTogether && (composition == Composition.SPLIT || composition == Composition.AUTO)
 
     /** The preferred auto placement: the default spot at this size. */
     fun preferred(base: ClockPlacement): ClockPlacement =
@@ -46,7 +80,10 @@ data class ClockAdaptation(
             val parts = raw.split(';')
             return ClockAdaptation(
                 Level.entries.firstOrNull { it.id == parts.getOrNull(0) } ?: Level.BALANCED,
-                Size.entries.firstOrNull { it.id == parts.getOrNull(1) } ?: Size.MEDIUM
+                Size.entries.firstOrNull { it.id == parts.getOrNull(1) } ?: Size.MEDIUM,
+                Composition.entries.firstOrNull { it.id == parts.getOrNull(2) } ?: Composition.AUTO,
+                parts.getOrNull(3) == "1",
+                Pin.entries.firstOrNull { it.id == parts.getOrNull(4) } ?: Pin.NONE
             )
         }
     }

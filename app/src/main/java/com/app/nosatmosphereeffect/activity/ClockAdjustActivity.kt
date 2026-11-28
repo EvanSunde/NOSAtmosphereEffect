@@ -126,6 +126,7 @@ import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
 import com.app.nosatmosphereeffect.clock.ClockFill
 import com.app.nosatmosphereeffect.clock.ClockAdaptation
+import com.app.nosatmosphereeffect.clock.ClockLayoutMemory
 import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockStyleSuggestions
@@ -241,6 +242,11 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     }
     /** Which box the drags are for. The other one is drawn, but passive. */
     var editingDate by remember { mutableStateOf(false) }
+    // Per-photo layout choices; see ClockLayoutMemory. Bumped on every change
+    // so the preview and the chips catch up.
+    var layoutVersion by remember { mutableIntStateOf(0) }
+    var editingAvoid by remember { mutableStateOf(false) }
+    var avoidDraft by remember { mutableStateOf<ClockBoxRect?>(null) }
     // Always 1 from here on: ClockPreferences.readPlacement has already folded
     // any stored vertical stretch into the placement above, and the box is the
     // only size control now. Kept as state purely so persist() writes the
@@ -469,6 +475,18 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // copy: the renderer reuses one bitmap, and the preview must never read it
     // while it is being drawn into.
     val faceRenderer = remember { ClockFaceRenderer(context) }
+    fun notifyWallpaper() {
+        val update = Intent("com.app.nosatmosphereeffect.UPDATE_CONFIG")
+        update.setPackage(context.packageName)
+        context.sendBroadcast(update)
+    }
+    fun updateLayout(change: (ClockLayoutMemory.Record) -> ClockLayoutMemory.Record): Boolean {
+        val fingerprint = faceRenderer.sceneFingerprint ?: return false
+        ClockLayoutMemory.update(context, fingerprint, change)
+        layoutVersion++
+        notifyWallpaper()
+        return true
+    }
     var faceBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var faceRevision by remember { mutableIntStateOf(0) }
     var autoPlacementPreview by remember {
@@ -553,7 +571,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // being keyed on it: keying would restart the whole coroutine on every
     // frame of a drag.
     LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat,
-        autoClockPlacement, autoDatePlacement, depthLayers, finish, info, adaptation) {
+        autoClockPlacement, autoDatePlacement, depthLayers, finish, info, adaptation, layoutVersion) {
         var lastGeometry: Pair<ClockPlacement, ClockPlacement>? = null
         while (true) {
             val wantedClock = ClockPlacement(centerX, top, heightFraction, widthScale)
@@ -818,7 +836,26 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
         }
 
         if (containerWidthPx > 0f && containerHeightPx > 0f) {
-            ClockBoxOverlay(
+            val avoidBox = avoidDraft
+            if (editingAvoid && avoidBox != null) ClockBoxOverlay(
+                box = avoidBox,
+                passiveBox = contentBox,
+                centered = false,
+                showHandles = true,
+                onBoxChange = { rect, _, _ ->
+                    avoidDraft = ClockBoxRect(
+                        rect.left.coerceIn(0f, 0.95f),
+                        rect.top.coerceIn(0f, 0.95f),
+                        rect.right.coerceIn(rect.left.coerceIn(0f, 0.95f) + 0.05f, 1f),
+                        rect.bottom.coerceIn(rect.top.coerceIn(0f, 0.95f) + 0.05f, 1f)
+                    )
+                },
+                onDragStarted = { },
+                onDragFinished = {
+                    avoidDraft?.let { area -> updateLayout { it.copy(avoid = listOf(area)) } }
+                },
+                onTap = { }
+            ) else ClockBoxOverlay(
                 box = activeBox,
                 // Drawn but not draggable, so both are visible while either is
                 // being placed.
@@ -1003,6 +1040,43 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 onDepthLayersChange = { depthLayers = it },
                 adaptation = adaptation,
                 onAdaptationChange = { adaptation = it },
+                layout = LayoutControls(
+                    available = faceRenderer.sceneFingerprint != null,
+                    kept = remember(layoutVersion) {
+                        ClockLayoutMemory.find(context, faceRenderer.sceneFingerprint)?.kept != null
+                    },
+                    variant = remember(layoutVersion) {
+                        ClockLayoutMemory.find(context, faceRenderer.sceneFingerprint)?.variant ?: 0
+                    },
+                    editingAvoid = editingAvoid,
+                    hasAvoid = remember(layoutVersion) {
+                        ClockLayoutMemory.find(context, faceRenderer.sceneFingerprint)?.avoid?.isNotEmpty() == true
+                    },
+                    onTryAnother = { updateLayout { it.copy(variant = it.variant + 1, kept = null) } },
+                    onResetLayout = { updateLayout { it.copy(variant = 0, kept = null) } },
+                    onToggleKeep = {
+                        val snapshot = synchronized(faceRenderer) { faceRenderer.currentLayout() }
+                        updateLayout { record ->
+                            record.copy(kept = if (record.kept == null) snapshot else null)
+                        }
+                    },
+                    onToggleAvoid = {
+                        if (editingAvoid) {
+                            editingAvoid = false
+                        } else {
+                            val existing = ClockLayoutMemory.find(context, faceRenderer.sceneFingerprint)
+                                ?.avoid?.firstOrNull()
+                            avoidDraft = existing ?: ClockBoxRect(0.32f, 0.38f, 0.68f, 0.62f)
+                            if (existing == null) avoidDraft?.let { area -> updateLayout { it.copy(avoid = listOf(area)) } }
+                            editingAvoid = true
+                        }
+                    },
+                    onClearAvoid = {
+                        editingAvoid = false
+                        avoidDraft = null
+                        updateLayout { it.copy(avoid = emptyList()) }
+                    }
+                ),
                 onCentre = { centreSelected() },
                 onResetSize = { resetSelectedSize() },
                 animate = animate,
@@ -1109,6 +1183,7 @@ private fun ClockPanel(
     onDepthLayersChange: (ClockDepthLayers) -> Unit,
     adaptation: ClockAdaptation,
     onAdaptationChange: (ClockAdaptation) -> Unit,
+    layout: LayoutControls,
     onCentre: () -> Unit,
     onResetSize: () -> Unit,
     animate: Boolean,
@@ -1225,6 +1300,7 @@ private fun ClockPanel(
                         onDepthLayersChange = onDepthLayersChange,
                         adaptation = adaptation,
                         onAdaptationChange = onAdaptationChange,
+                        layout = layout,
                         showDate = showDate,
                         onPlaceDate = onPlaceDate
                     )
@@ -1569,6 +1645,20 @@ private val FINISH_SWATCHES: List<Int> = listOf(
     0xFF9B5DE5.toInt(), 0xFF00F5D4.toInt()
 )
 
+/** Per-photo layout actions for the Adjust tab; see ClockLayoutMemory. */
+private class LayoutControls(
+    val available: Boolean,
+    val kept: Boolean,
+    val variant: Int,
+    val editingAvoid: Boolean,
+    val hasAvoid: Boolean,
+    val onTryAnother: () -> Unit,
+    val onResetLayout: () -> Unit,
+    val onToggleKeep: () -> Unit,
+    val onToggleAvoid: () -> Unit,
+    val onClearAvoid: () -> Unit
+)
+
 @Composable
 private fun AdjustTab(
     selected: ClockStyle,
@@ -1587,6 +1677,7 @@ private fun AdjustTab(
     onDepthLayersChange: (ClockDepthLayers) -> Unit,
     adaptation: ClockAdaptation,
     onAdaptationChange: (ClockAdaptation) -> Unit,
+    layout: LayoutControls,
     showDate: Boolean,
     onPlaceDate: () -> Unit
 ) {
@@ -1621,6 +1712,76 @@ private fun AdjustTab(
             onSelected = { onAdaptationChange(adaptation.copy(size = ClockAdaptation.Size.entries[it])) },
             helper = "The size it starts from; it still shrinks for the subject and grows into open space."
         )
+        if (selected.adaptsToSubject) {
+            Spacer(Modifier.height(6.dp))
+            AtmoDropdownField(
+                label = "Composition",
+                options = ClockAdaptation.Composition.entries.map { it.label },
+                selectedIndex = adaptation.composition.ordinal,
+                onSelected = { onAdaptationChange(adaptation.copy(composition = ClockAdaptation.Composition.entries[it])) },
+                helper = "Auto reads the photo: Split frames a central subject between hours and minutes, Arch curves over a head or hill, Stepped follows a skyline."
+            )
+            Spacer(Modifier.height(6.dp))
+            AtmoDropdownField(
+                label = "Pin",
+                options = ClockAdaptation.Pin.entries.map { it.label },
+                selectedIndex = adaptation.pin.ordinal,
+                onSelected = { onAdaptationChange(adaptation.copy(pin = ClockAdaptation.Pin.entries[it])) },
+                helper = "A pinned half stays on the top line while everything else adapts."
+            )
+            SettingSwitchRow(
+                title = "Keep time together",
+                checked = adaptation.keepTogether,
+                onCheckedChange = { onAdaptationChange(adaptation.copy(keepTogether = it)) },
+                subtitle = "Off lets hours and minutes sit at their own heights, or split around the subject."
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (layout.available) "This photo" else "This photo (waiting for the photo to be analysed)",
+            color = Color.White.copy(alpha = 0.6f),
+            style = MaterialTheme.typography.labelMedium
+        )
+        Spacer(Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                ActionChip(
+                    icon = Icons.Rounded.RestartAlt,
+                    label = if (layout.variant == 0) "Try another layout" else "Layout ${layout.variant + 1}: try another",
+                    onClick = { if (layout.available) layout.onTryAnother() }
+                )
+            }
+            if (layout.variant != 0 || layout.kept) item {
+                ActionChip(
+                    icon = Icons.Rounded.RestartAlt,
+                    label = "Back to automatic",
+                    onClick = layout.onResetLayout
+                )
+            }
+            item {
+                ActionChip(
+                    icon = Icons.Rounded.AlignHorizontalCenter,
+                    label = if (layout.kept) "Kept for this photo" else "Keep this layout",
+                    onClick = { if (layout.available) layout.onToggleKeep() },
+                    selected = layout.kept
+                )
+            }
+            item {
+                ActionChip(
+                    icon = Icons.Rounded.VerticalAlignTop,
+                    label = if (layout.editingAvoid) "Done" else "Avoid an area",
+                    onClick = { if (layout.available) layout.onToggleAvoid() },
+                    selected = layout.editingAvoid
+                )
+            }
+            if (layout.hasAvoid) item {
+                ActionChip(
+                    icon = Icons.Rounded.RestartAlt,
+                    label = "Clear avoid area",
+                    onClick = layout.onClearAvoid
+                )
+            }
+        }
     }
     if (!autoPlacement) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionChip(icon = Icons.Rounded.AlignHorizontalCenter, label = stringResource(R.string.clock_centre), onClick = onCentre)

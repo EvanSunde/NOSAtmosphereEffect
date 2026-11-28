@@ -29,14 +29,67 @@ class ClockScene internal constructor(
     private val subjectHeight: Int,
     private val light: ByteArray? = null,
     private val lightWidth: Int = 0,
-    private val lightHeight: Int = 0
+    private val lightHeight: Int = 0,
+    /**
+     * Faces found in the photo, in image fractions, already widened for hair
+     * and ears: never to be covered; see [faceAt].
+     */
+    val faces: List<ClockBoxRect> = emptyList()
 ) {
     /** True once segmentation has answered, whether or not it found anyone. */
     val subjectKnown: Boolean
         get() = subject != null
 
     internal fun withSubject(grid: ByteArray, width: Int, height: Int): ClockScene =
-        ClockScene(sourceAspect, grid, width, height, light, lightWidth, lightHeight)
+        ClockScene(sourceAspect, grid, width, height, light, lightWidth, lightHeight, faces)
+
+    /**
+     * The same scene with [found] faces. Without a subject mask yet (no model,
+     * or segmentation still running) the faces stand in for one, so the clock
+     * still fits itself around people.
+     */
+    internal fun withFaces(found: List<ClockBoxRect>): ClockScene {
+        val widened = found.map { face ->
+            val w = face.right - face.left
+            val h = face.bottom - face.top
+            ClockBoxRect(
+                (face.left - w * 0.18f).coerceAtLeast(0f),
+                (face.top - h * 0.45f).coerceAtLeast(0f),
+                (face.right + w * 0.18f).coerceAtMost(1f),
+                (face.bottom + h * 0.1f).coerceAtMost(1f)
+            )
+        }
+        if (subject != null || widened.isEmpty()) {
+            return ClockScene(sourceAspect, subject, subjectWidth, subjectHeight, light, lightWidth, lightHeight, widened)
+        }
+        return ClockScene(sourceAspect, ByteArray(1), 1, 1, light, lightWidth, lightHeight, widened)
+    }
+
+    /** 1 inside a face, else 0. */
+    fun faceAt(u: Float, v: Float): Float =
+        if (faces.isNotEmpty() && faces.any { it.contains(u, v) }) 1f else 0f
+
+    /**
+     * A small, resolution-independent signature of the photo (a 6x6 grid of
+     * brightness levels, 0..15), so per-image choices can find the same photo
+     * again in the wallpaper and the editor; see [ClockLayoutMemory]. Null
+     * without a light grid.
+     */
+    val fingerprint: ByteArray? by lazy {
+        val grid = light ?: return@lazy null
+        if (lightWidth <= 0 || lightHeight <= 0) return@lazy null
+        val cells = FINGERPRINT_CELLS
+        val sums = IntArray(cells * cells)
+        val counts = IntArray(cells * cells)
+        for (y in 0 until lightHeight) for (x in 0 until lightWidth) {
+            val cell = (y * cells / lightHeight) * cells + (x * cells / lightWidth)
+            sums[cell] += grid[y * lightWidth + x].toInt() and 0xFF
+            counts[cell]++
+        }
+        ByteArray(cells * cells) { i ->
+            (if (counts[i] == 0) 0 else (sums[i] / counts[i]) shr 4).toByte()
+        }
+    }
 
     internal val hasLight: Boolean get() = light != null
 
@@ -59,6 +112,7 @@ class ClockScene internal constructor(
 
     /** Subject coverage at image coordinates (u, v), 0..1. */
     fun subjectAt(u: Float, v: Float): Float {
+        if (faces.isNotEmpty() && faceAt(u, v) > 0f) return 1f
         val grid = subject ?: return 0f
         if (subjectWidth <= 0 || subjectHeight <= 0) return 0f
         if (u < 0f || u > 1f || v < 0f || v > 1f) return 0f
@@ -143,6 +197,8 @@ class ClockScene internal constructor(
                 subjectHeight = height
             )
         }
+
+        const val FINGERPRINT_CELLS = 6
 
         private fun gridSize(sourceWidth: Int, sourceHeight: Int, cells: Int): Pair<Int, Int> {
             val longer = max(sourceWidth, sourceHeight).toFloat()
@@ -282,8 +338,30 @@ class ClockSceneSource : ClockSceneSink {
     @Volatile private var pending: ClockScene? = null
     private var pendingSinceMs: Long = 0L
 
+    /**
+     * Finds faces in each new photo so the clock keeps them clear; set by the
+     * face that owns this source. Null finds none.
+     */
+    @Volatile var faceLocator: com.app.nosatmosphereeffect.subject.FaceLocator? = null
+
     override fun onSceneImage(generation: Long, image: Bitmap) {
         val built = ClockScene.fromWallpaper(image) ?: return
+        // A small copy while the caller still holds the image; the locator
+        // owns and recycles it.
+        faceLocator?.let { locator ->
+            runCatching {
+                val longer = max(image.width, image.height).toFloat()
+                val scale = (FACE_INPUT_SIDE / longer).coerceAtMost(1f)
+                Bitmap.createScaledBitmap(
+                    image,
+                    (image.width * scale).roundToInt().coerceAtLeast(1),
+                    (image.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                ).let { copy -> if (copy === image) image.copy(image.config ?: Bitmap.Config.ARGB_8888, false) else copy }
+            }.getOrNull()?.let { copy ->
+                locator.locate(copy) { faces -> onSceneFaces(generation, faces) }
+            }
+        }
         synchronized(this) {
             this.generation = generation
             if (published?.subjectKnown == true) {
@@ -302,15 +380,33 @@ class ClockSceneSource : ClockSceneSink {
     }
 
     override fun onSceneMask(generation: Long, mask: Bitmap?) {
-        val base = synchronized(this) { pending ?: published } ?: return
+        if (synchronized(this) { pending ?: published } == null) return
         if (generation != this.generation) return
         val (grid, width, height) = ClockScene.subjectGrid(mask)
         synchronized(this) {
             // The image may have moved on while the grid was being built.
-            if (generation != this.generation || (pending ?: published) !== base) return
+            if (generation != this.generation) return
+            // Applied to whatever this photo's scene is now: faces may have
+            // arrived meanwhile, and they must survive the mask.
+            val current = pending ?: published ?: return
             pending = null
-            published = base.withSubject(grid, width, height)
+            published = current.withSubject(grid, width, height)
             revision++
+        }
+    }
+
+    /** Faces for photo [generation]; see [faceLocator]. */
+    fun onSceneFaces(generation: Long, faces: List<ClockBoxRect>) {
+        if (faces.isEmpty()) return
+        synchronized(this) {
+            if (generation != this.generation) return
+            val waiting = pending
+            if (waiting != null) {
+                pending = waiting.withFaces(faces)
+            } else {
+                published = (published ?: return).withFaces(faces)
+                revision++
+            }
         }
     }
 
@@ -337,5 +433,7 @@ class ClockSceneSource : ClockSceneSink {
     private companion object {
         /** Longest a new image waits for its mask before it is shown bare. */
         const val PENDING_TIMEOUT_MS = 2_000L
+        /** Faces are found on a copy this long on its longer side. */
+        const val FACE_INPUT_SIDE = 480f
     }
 }

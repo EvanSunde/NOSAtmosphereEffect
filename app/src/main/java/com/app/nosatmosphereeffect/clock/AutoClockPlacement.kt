@@ -24,6 +24,10 @@ internal object AutoClockPlacement {
     /** Ink and backdrop closer than this in luminance start to cost. */
     private const val MIN_CONTRAST = 0.35f
     private const val CONTRAST_WEIGHT = 0.7f
+    /** An avoid area costs more than the subject: the user asked for it. */
+    private const val AVOID_WEIGHT = 1.6f
+    /** A face costs this on top of being subject: never cover one. */
+    private const val FACE_WEIGHT = 2.5f
 
     fun fit(
         placement: ClockPlacement,
@@ -69,7 +73,20 @@ internal object AutoClockPlacement {
          */
         inkLuma: Float? = null,
         /** Largest growth tried with [allowGrow]; 1.5 = half again as big. */
-        maxGrow: Float = 1.5f
+        maxGrow: Float = 1.5f,
+        /**
+         * A stretch of the box, as fractions of its width, that is meant to
+         * hold the subject (the split layout's gap): the subject there costs
+         * nothing.
+         */
+        hole: ClosedFloatingPointRange<Float>? = null,
+        /** Avoid areas, in screen fractions, that cost like the subject does. */
+        avoid: List<ClockBoxRect> = emptyList(),
+        /**
+         * 0 returns the best placement; 1 and 2 the next best that are clearly
+         * different (moved or resized), for "Try another layout".
+         */
+        rank: Int = 0
     ): ClockPlacement {
         if (screenAspect <= 0f || contentAspect <= 0f) return preferred
         val minTop = if (reserveDate) 0.102f else SAFE_TOP
@@ -78,7 +95,9 @@ internal object AutoClockPlacement {
             screenAspect, contentAspect, sideTravel, topTravel, bottomTravel, minTop
         )
         val base = fitAt(preferred.centerX, preferred.top, preferred.height)
-        if (scene?.subjectKnown != true) return base
+        if (scene?.subjectKnown != true) {
+            return if (avoid.isEmpty()) base else avoidOnly(base, ::fitAt, contentAspect, screenAspect, avoid)
+        }
         val known: ClockScene = scene
         // Beyond the subject: a spot that is visually busy, or one the ink
         // would not stand out against, also costs — measured on the scene's
@@ -98,10 +117,27 @@ internal object AutoClockPlacement {
             } ?: 0f
             return clutter + weakContrast
         }
-        fun cost(box: ClockBoxRect) = coverage(box, known, viewport) + backdropCost(box)
+        fun faceCost(box: ClockBoxRect): Float {
+            if (known.faces.isEmpty()) return 0f
+            var inside = 0
+            for (row in 0 until 5) for (column in 0 until 7) {
+                val fraction = (column + 0.5f) / 7f
+                // A split's gap is there to frame the face.
+                if (hole != null && fraction in hole) continue
+                val x = box.left + fraction * box.width
+                val y = box.top + (row + 0.5f) / 5f * box.height
+                if (known.faceAt(viewport.u(x), viewport.v(y)) > 0f) inside++
+            }
+            return inside / 35f * FACE_WEIGHT
+        }
+        fun cost(box: ClockBoxRect) =
+            coverage(box, known, viewport, hole) + avoidCoverage(box, avoid) + faceCost(box) + backdropCost(box)
         var winner = base
         var best = cost(ClockBoxPlacement.contentBox(base, contentAspect, screenAspect))
-        if (best <= 0.035f && !allowGrow) return base
+        if (best <= 0.035f && !allowGrow && rank == 0) return base
+        // Every candidate and its cost, for the ranked alternatives.
+        val ranked = if (rank > 0) ArrayList<Pair<Float, ClockPlacement>>() else null
+        ranked?.add(best to base)
         val sizes = if (allowGrow) growScales.filter { it <= maxGrow + 1e-3f } else scales.toList()
         for (scale in sizes) {
             val size = base.height * scale
@@ -112,10 +148,51 @@ internal object AutoClockPlacement {
                 val cost = cost(ClockBoxPlacement.contentBox(candidate, contentAspect, screenAspect)) +
                     abs(candidate.centerX - base.centerX) * 0.14f +
                     abs(candidate.top - base.top) * 0.25f + (1f - scale) * 0.36f
+                ranked?.add(cost to candidate)
                 if (cost < best - 0.002f) {
                     best = cost
                     winner = candidate
                 }
+            }
+        }
+        if (ranked == null) return winner
+        ranked.sortBy { it.first }
+        val distinct = ArrayList<ClockPlacement>()
+        for ((_, candidate) in ranked) {
+            if (distinct.none { differsLittle(it, candidate) }) distinct += candidate
+            if (distinct.size > rank) break
+        }
+        return distinct.getOrElse(rank) { distinct.last() }
+    }
+
+    /** Two placements too alike to offer as different layouts. */
+    private fun differsLittle(a: ClockPlacement, b: ClockPlacement): Boolean =
+        abs(a.centerX - b.centerX) < 0.12f && abs(a.top - b.top) < 0.08f &&
+            abs(a.height - b.height) < a.height * 0.18f
+
+    /** Without a subject mask, still move out of the user's avoid areas. */
+    private inline fun avoidOnly(
+        base: ClockPlacement,
+        fitAt: (Float, Float, Float) -> ClockPlacement,
+        contentAspect: Float,
+        screenAspect: Float,
+        avoid: List<ClockBoxRect>
+    ): ClockPlacement {
+        var winner = base
+        var best = avoidCoverage(ClockBoxPlacement.contentBox(base, contentAspect, screenAspect), avoid)
+        if (best <= 0f) return base
+        for (scale in scales) for (row in -1 until yPositions.size) for (col in -1 until xPositions.size) {
+            val candidate = fitAt(
+                if (col == -1) base.centerX else xPositions[col],
+                if (row == -1) base.top else yPositions[row],
+                base.height * scale
+            )
+            val cost = avoidCoverage(ClockBoxPlacement.contentBox(candidate, contentAspect, screenAspect), avoid) +
+                abs(candidate.centerX - base.centerX) * 0.14f + abs(candidate.top - base.top) * 0.25f +
+                (1f - scale) * 0.36f
+            if (cost < best - 0.002f) {
+                best = cost
+                winner = candidate
             }
         }
         return winner
@@ -160,14 +237,35 @@ internal object AutoClockPlacement {
             screenAspect, dateAspect)
     }
 
-    fun coverage(box: ClockBoxRect, scene: ClockScene?, viewport: ClockSceneViewport): Float {
+    fun coverage(
+        box: ClockBoxRect,
+        scene: ClockScene?,
+        viewport: ClockSceneViewport,
+        hole: ClosedFloatingPointRange<Float>? = null
+    ): Float {
         if (scene?.subjectKnown != true) return 0f
         var covered = 0f
+        var counted = 0
+        for (row in 0 until 5) for (column in 0 until 7) {
+            val fraction = (column + 0.5f) / 7f
+            if (hole != null && fraction in hole) continue
+            val x = box.left + fraction * box.width
+            val y = box.top + (row + 0.5f) / 5f * box.height
+            covered += scene.subjectAt(viewport.u(x), viewport.v(y))
+            counted++
+        }
+        return if (counted == 0) 0f else covered / counted
+    }
+
+    /** How much of [box] lies in the user's avoid areas, 0..1, sampled like [coverage]. */
+    fun avoidCoverage(box: ClockBoxRect, avoid: List<ClockBoxRect>): Float {
+        if (avoid.isEmpty()) return 0f
+        var inside = 0
         for (row in 0 until 5) for (column in 0 until 7) {
             val x = box.left + (column + 0.5f) / 7f * box.width
             val y = box.top + (row + 0.5f) / 5f * box.height
-            covered += scene.subjectAt(viewport.u(x), viewport.v(y))
+            if (avoid.any { it.contains(x, y) }) inside++
         }
-        return covered / 35f
+        return inside / 35f * AVOID_WEIGHT
     }
 }

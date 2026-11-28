@@ -166,6 +166,9 @@ dependencies {
 
     "playImplementation"("com.google.android.gms:play-services-base:18.10.0")
     "playImplementation"("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    // Faces kept clear of the wallpaper clock; installed only with the subject
+    // model's explicit download (see FaceLocator).
+    "playImplementation"("com.google.android.gms:play-services-mlkit-face-detection:17.1.0")
 
     "fdroidImplementation"(libs.litert.api)
     "fdroidImplementation"(libs.litert.fdroid)

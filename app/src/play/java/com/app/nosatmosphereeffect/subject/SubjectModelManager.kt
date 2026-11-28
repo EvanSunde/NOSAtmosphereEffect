@@ -30,6 +30,9 @@ class SubjectModelManager(context: Context) : Closeable {
         SubjectSegmentation.getClient(SubjectSegmenterOptions.Builder().build())
     }
     private val segmenter get() = segmenterHolder.value
+    // Installed with the subject model by the same explicit button: the clock
+    // uses it to keep faces clear; see FaceLocator.
+    private val faceDetectorHolder = lazy { FaceLocator.createDetector() }
     private val main = Handler(Looper.getMainLooper())
 
     private var listener: InstallStatusListener? = null
@@ -102,6 +105,7 @@ class SubjectModelManager(context: Context) : Closeable {
 
         val request = ModuleInstallRequest.newBuilder()
             .addApi(segmenter)
+            .addApi(faceDetectorHolder.value)
             .setListener(statusListener)
             .build()
 
@@ -124,6 +128,7 @@ class SubjectModelManager(context: Context) : Closeable {
         closed = true
         unregisterListener()
         if (segmenterHolder.isInitialized()) segmenter.close()
+        if (faceDetectorHolder.isInitialized()) runCatching { faceDetectorHolder.value.close() }
     }
 
     private fun unregisterListener() {

@@ -82,8 +82,16 @@ internal object AdaptiveClockGlyphs {
     /** Between an hour digit's end and the minute below it. */
     const val STACK_GAP = 0.3f
 
+    /**
+     * The split layout: hours on the left, minutes on the right, and in place
+     * of the colon a wide gap for the subject to stand in.
+     */
+    const val SPLIT_GAP = 2.2f
+    const val SPLIT_WIDTH = 4f * DIGIT_WIDTH + 2f * DIGIT_GAP + SPLIT_GAP
+
     /** The box the user places, in digit widths. */
-    fun boxWidth(stacked: Boolean): Float = if (stacked) STACK_WIDTH else ROW_WIDTH
+    fun boxWidth(stacked: Boolean, split: Boolean = false): Float =
+        if (stacked) STACK_WIDTH else if (split) SPLIT_WIDTH else ROW_WIDTH
     fun boxHeight(stacked: Boolean): Float = if (stacked) STACK_HEIGHT else MAX_HEIGHT
 
     /**
@@ -91,10 +99,10 @@ internal object AdaptiveClockGlyphs {
      * one row, each column of the stack.
      */
     fun laneCount(stacked: Boolean): Int = if (stacked) 2 else SLOT_COUNT
-    fun laneLeft(stacked: Boolean, lane: Int): Float =
-        if (stacked) lane * (DIGIT_WIDTH + DIGIT_GAP) else slotLeft(lane)
-    fun laneWidth(stacked: Boolean, lane: Int): Float =
-        if (stacked) DIGIT_WIDTH else slotWidth(lane)
+    fun laneLeft(stacked: Boolean, lane: Int, split: Boolean = false): Float =
+        if (stacked) lane * (DIGIT_WIDTH + DIGIT_GAP) else slotLeft(lane, split)
+    fun laneWidth(stacked: Boolean, lane: Int, split: Boolean = false): Float =
+        if (stacked) DIGIT_WIDTH else slotWidth(lane, split)
     /** A lane's shortest length: one natural digit, or two and the gap between. */
     fun laneMin(stacked: Boolean): Float =
         if (stacked) 2f * MIN_HEIGHT + STACK_GAP else MIN_HEIGHT
@@ -114,6 +122,17 @@ internal object AdaptiveClockGlyphs {
         THIN_STROKE + (BOLD_STROKE - THIN_STROKE) * weight.coerceIn(0f, 1f)
 
     /** Left edge of slot [index] of "hh:mm", in units from the row's left edge. */
+    fun slotLeft(index: Int, split: Boolean): Float = if (!split) slotLeft(index) else when (index) {
+        0 -> 0f
+        1 -> DIGIT_WIDTH + DIGIT_GAP
+        2 -> 2f * DIGIT_WIDTH + DIGIT_GAP
+        3 -> 2f * DIGIT_WIDTH + DIGIT_GAP + SPLIT_GAP
+        else -> 3f * DIGIT_WIDTH + 2f * DIGIT_GAP + SPLIT_GAP
+    }
+
+    fun slotWidth(index: Int, split: Boolean): Float =
+        if (index == 2) (if (split) SPLIT_GAP else COLON_WIDTH) else DIGIT_WIDTH
+
     fun slotLeft(index: Int): Float = when (index) {
         0 -> 0f
         1 -> DIGIT_WIDTH + DIGIT_GAP
