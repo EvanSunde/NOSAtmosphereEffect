@@ -488,6 +488,9 @@ class EffectPreviewService(
                         clockInfo = com.app.nosatmosphereeffect.clock.ClockInfo.decode(
                             previewString(prefs, AtmosphereClockPolicy.INFO_KEY, "")
                         ),
+                        clockAdaptation = com.app.nosatmosphereeffect.clock.ClockAdaptation.decode(
+                            previewString(prefs, AtmosphereClockPolicy.ADAPTATION_KEY, "")
+                        ),
                         clockAdaptiveColors = ClockPalette.isAdaptive(
                             previewInt(
                                 prefs,
@@ -828,6 +831,7 @@ class EffectPreviewService(
                 renderer.clockWeight = value.clockWeight
                 renderer.clockFinish = value.clockFinish
                 renderer.clockInfo = value.clockInfo
+                renderer.clockAdaptation = value.clockAdaptation
                 renderer.clockAdaptiveColors = value.clockAdaptiveColors
                 renderer.clockAdaptToSubject = value.clockAdaptToSubject
                 renderer.clockHourFormat = value.clockHourFormat

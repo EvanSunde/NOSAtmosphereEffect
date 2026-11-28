@@ -125,6 +125,7 @@ import com.app.nosatmosphereeffect.clock.ClockBoxHandle
 import com.app.nosatmosphereeffect.clock.ClockBoxPlacement
 import com.app.nosatmosphereeffect.clock.ClockBoxRect
 import com.app.nosatmosphereeffect.clock.ClockFill
+import com.app.nosatmosphereeffect.clock.ClockAdaptation
 import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockStyleSuggestions
@@ -260,6 +261,9 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 AtmosphereClockPolicy.DEFAULT_FROST
             )
         )
+    }
+    var adaptation by remember {
+        mutableStateOf(ClockAdaptation.decode(prefs.getString(AtmosphereClockPolicy.ADAPTATION_KEY, null)))
     }
     var info by remember {
         mutableStateOf(ClockInfo.decode(prefs.getString(AtmosphereClockPolicy.INFO_KEY, null)))
@@ -430,6 +434,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
             putString(AtmosphereClockPolicy.FINISH_KEY, finish.encode())
             putBoolean(AtmosphereClockPolicy.PARALLAX_KEY, parallax)
             putString(AtmosphereClockPolicy.INFO_KEY, info.encode())
+            putString(AtmosphereClockPolicy.ADAPTATION_KEY, adaptation.encode())
         }
         val update = Intent("com.app.nosatmosphereeffect.UPDATE_CONFIG")
         update.setPackage(context.packageName)
@@ -439,7 +444,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     LaunchedEffect(
         centerX, top, heightFraction, widthScale, heightScale, opacity, frost, weight, style, font,
         showDate, dateCenterX, dateTop, dateHeightFraction, dateWidthScale,
-        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish, parallax, info
+        animate, colorPref, hourFormat, autoClockPlacement, autoDatePlacement, depthLayers, finish, parallax, info, adaptation
     ) {
         delay(350)
         persist()
@@ -548,7 +553,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
     // being keyed on it: keying would restart the whole coroutine on every
     // frame of a drag.
     LaunchedEffect(style, font, showDate, animate, resolvedColor, colorPref, weight, hourFormat,
-        autoClockPlacement, autoDatePlacement, depthLayers, finish, info) {
+        autoClockPlacement, autoDatePlacement, depthLayers, finish, info, adaptation) {
         var lastGeometry: Pair<ClockPlacement, ClockPlacement>? = null
         while (true) {
             val wantedClock = ClockPlacement(centerX, top, heightFraction, widthScale)
@@ -574,6 +579,7 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                     faceRenderer.weight = weight
                     faceRenderer.finish = finish
                     faceRenderer.info = info
+                    faceRenderer.adaptation = adaptation
                     faceRenderer.adaptiveColors = ClockPalette.isAdaptive(colorPref)
                     faceRenderer.adaptToSubject = adaptToSubject
                     faceRenderer.autoClockPlacement = autoClockPlacement
@@ -995,6 +1001,8 @@ private fun ClockAdjustScreen(onDone: () -> Unit) {
                 },
                 depthLayers = depthLayers,
                 onDepthLayersChange = { depthLayers = it },
+                adaptation = adaptation,
+                onAdaptationChange = { adaptation = it },
                 onCentre = { centreSelected() },
                 onResetSize = { resetSelectedSize() },
                 animate = animate,
@@ -1099,6 +1107,8 @@ private fun ClockPanel(
     onAutoPlacementChange: (Boolean) -> Unit,
     depthLayers: ClockDepthLayers,
     onDepthLayersChange: (ClockDepthLayers) -> Unit,
+    adaptation: ClockAdaptation,
+    onAdaptationChange: (ClockAdaptation) -> Unit,
     onCentre: () -> Unit,
     onResetSize: () -> Unit,
     animate: Boolean,
@@ -1213,6 +1223,8 @@ private fun ClockPanel(
                         onAutoPlacementChange = onAutoPlacementChange,
                         depthLayers = depthLayers,
                         onDepthLayersChange = onDepthLayersChange,
+                        adaptation = adaptation,
+                        onAdaptationChange = onAdaptationChange,
                         showDate = showDate,
                         onPlaceDate = onPlaceDate
                     )
@@ -1573,6 +1585,8 @@ private fun AdjustTab(
     onAutoPlacementChange: (Boolean) -> Unit,
     depthLayers: ClockDepthLayers,
     onDepthLayersChange: (ClockDepthLayers) -> Unit,
+    adaptation: ClockAdaptation,
+    onAdaptationChange: (ClockAdaptation) -> Unit,
     showDate: Boolean,
     onPlaceDate: () -> Unit
 ) {
@@ -1590,6 +1604,24 @@ private fun AdjustTab(
         onCheckedChange = onAutoPlacementChange,
         subtitle = stringResource(if (editingDate) R.string.clock_auto_date_hint else R.string.clock_auto_position_hint)
     )
+    if (autoPlacement && !editingDate) {
+        Spacer(Modifier.height(6.dp))
+        AtmoDropdownField(
+            label = "Adaptation",
+            options = ClockAdaptation.Level.entries.map { it.label },
+            selectedIndex = adaptation.level.ordinal,
+            onSelected = { onAdaptationChange(adaptation.copy(level = ClockAdaptation.Level.entries[it])) },
+            helper = "Subtle keeps the clock calm. Balanced grows it into open space and lets it reshape. Expressive bends and grows the most."
+        )
+        Spacer(Modifier.height(6.dp))
+        AtmoDropdownField(
+            label = "Size",
+            options = ClockAdaptation.Size.entries.map { it.label },
+            selectedIndex = adaptation.size.ordinal,
+            onSelected = { onAdaptationChange(adaptation.copy(size = ClockAdaptation.Size.entries[it])) },
+            helper = "The size it starts from; it still shrinks for the subject and grows into open space."
+        )
+    }
     if (!autoPlacement) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionChip(icon = Icons.Rounded.AlignHorizontalCenter, label = stringResource(R.string.clock_centre), onClick = onCentre)
         ActionChip(

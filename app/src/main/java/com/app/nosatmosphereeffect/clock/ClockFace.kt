@@ -455,6 +455,8 @@ class ClockFaceRenderer(private val context: Context) {
             val opaque = value or (0xFF shl 24)
             if (userColor == opaque) return
             userColor = opaque
+            // A fixed ink's contrast is part of where auto placement puts it.
+            placementKey = null
             applyLook(animate = false)
         }
     /** The colour asked for (the wallpaper's own, when the colour is Auto). */
@@ -523,6 +525,20 @@ class ClockFaceRenderer(private val context: Context) {
     /** Whether the whole look follows the wallpaper; see [ClockAutoLook]. */
     val adaptsEverything: Boolean get() = userFinish.adaptsEverything
 
+    /** How boldly the clock adapts and how big it prefers to be; see [ClockAdaptation]. */
+    var adaptation: ClockAdaptation = ClockAdaptation.DEFAULT
+        set(value) {
+            if (field != value) {
+                field = value
+                adaptiveFace.bendScale = value.level.bend
+                placementKey = null
+                lookKey = null
+                if (!value.level.reshapes) lookStacked = null
+                applyLook(animate = false)
+                lastRenderedKey = Long.MIN_VALUE
+            }
+        }
+
     // ---------------------------------------------------------- adapt everything
 
     private data class LookKey(
@@ -584,7 +600,9 @@ class ClockFaceRenderer(private val context: Context) {
         lookKey = key
         val scene = sceneSource.scene
         // Shape first: the colour is judged against wherever that shape goes.
-        if (userStyle.adaptsToSubject && autoClockPlacement && scene?.subjectKnown == true) {
+        if (adaptation.level.reshapes && userStyle.adaptsToSubject && autoClockPlacement &&
+            scene?.subjectKnown == true
+        ) {
             val row = shapeScore(stacked = false, scene)
             val stacked = shapeScore(stacked = true, scene)
             val current = lookStacked ?: userStyle.stacked
@@ -624,13 +642,14 @@ class ClockFaceRenderer(private val context: Context) {
         val aspect = boxWidth / boxHeight
         val view = sceneViewport(scene)
         val placement = AutoClockPlacement.choose(
-            AtmosphereClockPolicy.DEFAULT_PLACEMENT, scene, view, screenAspect, aspect,
+            adaptation.preferred(AtmosphereClockPolicy.DEFAULT_PLACEMENT), scene, view, screenAspect, aspect,
             sideTravel = (ClockContour.MAX_OVERHANG + AdaptiveClockFace.GLIDE_UNITS + AdaptiveClockFace.SPREAD_UNITS) / boxWidth,
             topTravel = AdaptiveClockFace.SPREAD_UNITS / boxHeight,
             bottomTravel = (AdaptiveClockFace.overshootUnits(stacked) + AdaptiveClockFace.GLIDE_UNITS +
                 AdaptiveClockFace.SPREAD_UNITS) / boxHeight,
             reserveDate = showDate && autoDatePlacement,
-            allowGrow = true
+            allowGrow = true,
+            maxGrow = max(adaptation.level.maxGrow, 1.3f)
         )
         val box = ClockBoxPlacement.contentBox(placement, aspect, screenAspect)
         return ClockAutoLook.spaceScore(box.width, box.height, AutoClockPlacement.coverage(box, scene, view))
@@ -821,7 +840,7 @@ class ClockFaceRenderer(private val context: Context) {
         val reserveDate = showDate && autoDatePlacement
         val scene = if (autoClockPlacement) sceneSource.scene else null
         val key = PlacementKey(
-            if (autoClockPlacement) AtmosphereClockPolicy.DEFAULT_PLACEMENT else clockPlacement,
+            if (autoClockPlacement) adaptation.preferred(AtmosphereClockPolicy.DEFAULT_PLACEMENT) else clockPlacement,
             if (autoClockPlacement || reserveDate) sceneSource.revision else 0,
             if (autoClockPlacement || reserveDate) (scrollOffsetX * 24f).roundToInt() else 0,
             if (autoClockPlacement || reserveDate) (scrollWindowX * 256f).roundToInt() else 0,
@@ -832,7 +851,13 @@ class ClockFaceRenderer(private val context: Context) {
         placementResult = if (autoClockPlacement) {
             AutoClockPlacement.choose(key.preferred, scene, sceneViewport(scene), screenAspect,
                 contentAspect, sideTravel, topTravel, bottomTravel, reserveDate,
-                allowGrow = userFinish.adaptsEverything)
+                allowGrow = userFinish.adaptsEverything || adaptation.grows,
+                // With everything adapting the ink follows the backdrop, so
+                // contrast is not a reason to move; a fixed ink is.
+                inkLuma = if (userFinish.adaptsEverything) null else ClockColor.luma(userColor),
+                maxGrow = if (userFinish.adaptsEverything) {
+                    max(adaptation.level.maxGrow, 1.3f)
+                } else adaptation.level.maxGrow)
         } else {
             AutoClockPlacement.fit(key.preferred, screenAspect, contentAspect,
                 sideTravel, topTravel, bottomTravel, minTop = if (reserveDate) 0.102f else 0.035f)

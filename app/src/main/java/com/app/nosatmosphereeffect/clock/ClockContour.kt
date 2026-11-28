@@ -30,6 +30,23 @@ internal data class ClockContour(
         weight + (other.weight - weight) * progress
     )
 
+    /**
+     * The same bend, [factor] times as strong (0.5 subtle, 1 as fitted, >1
+     * expressive), never beyond the fitted maximum so ink stays in its lane.
+     */
+    fun scaledBy(factor: Float): ClockContour {
+        if (factor == 1f || this == NEUTRAL) return this
+        val k = factor.coerceIn(0f, 2f)
+        fun bend(value: Float) = (value * k).coerceIn(-MAX_BEND, MAX_BEND)
+        return ClockContour(
+            top = bend(top),
+            middle = bend(middle),
+            bottom = bend(bottom),
+            width = (1f + (width - 1f) * k).coerceIn(0.6f, 1.4f),
+            weight = (1f + (weight - 1f) * k).coerceIn(0.6f, 1.5f)
+        )
+    }
+
     companion object {
         val NEUTRAL = ClockContour()
         const val MAX_OVERHANG = 0.09f

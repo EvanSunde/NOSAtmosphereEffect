@@ -1,5 +1,6 @@
 package com.app.nosatmosphereeffect.renderer.atmosphere
 
+import com.app.nosatmosphereeffect.clock.ClockAdaptation
 import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockFont
@@ -97,6 +98,8 @@ data class AtmosphereRenderState(
     val clockFinish: ClockFinish = ClockFinish.DEFAULT,
     /** Extra after the date; see ClockInfo. */
     val clockInfo: ClockInfo = ClockInfo.DEFAULT,
+    /** Adaptation level and size; see ClockAdaptation. */
+    val clockAdaptation: ClockAdaptation = ClockAdaptation.DEFAULT,
     /**
      * True when the user asked for the Adaptive colour mode. [clockColor] is
      * the resolved single colour either way; this is what tells the Adaptive
@@ -283,6 +286,7 @@ data class AtmosphereRenderState(
             clockWeight = safe.weight,
             clockFinish = safe.finish,
             clockInfo = safe.info,
+            clockAdaptation = safe.adaptation,
             clockAdaptiveColors = safe.adaptiveColors,
             clockColorFollowsWallpaper = ClockPalette.followsWallpaper(safe.requestedColor),
             clockColor = safe.color,
@@ -318,6 +322,7 @@ data class AtmosphereRenderState(
         weight = clockWeight,
         finish = clockFinish,
         info = clockInfo,
+        adaptation = clockAdaptation,
         requestedColor = when {
             clockAdaptiveColors -> ClockPalette.ADAPTIVE
             clockColorFollowsWallpaper -> ClockPalette.AUTO

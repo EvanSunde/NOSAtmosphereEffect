@@ -149,6 +149,7 @@ class GlesClockOverlay(
             provider.weight = next.weight
             provider.finish = next.finish
             provider.info = next.info
+            provider.adaptation = next.adaptation
             provider.adaptiveColors = next.adaptiveColors
             provider.adaptToSubject = next.adaptToSubject
             provider.autoClockPlacement = next.autoClockPlacement

@@ -18,7 +18,12 @@ internal object AutoClockPlacement {
      * the lock screens it is modelled on do: a big clock over open sky, a
      * smaller one when the subject leaves less room.
      */
-    private val growScales = floatArrayOf(1.5f, 1.3f, 1.15f, 1f, 0.86f, 0.72f)
+    private val growScales = floatArrayOf(1.6f, 1.5f, 1.3f, 1.15f, 1f, 0.86f, 0.72f)
+    /** How much a busy backdrop costs, per unit of luminance spread above calm. */
+    private const val BUSY_WEIGHT = 0.9f
+    /** Ink and backdrop closer than this in luminance start to cost. */
+    private const val MIN_CONTRAST = 0.35f
+    private const val CONTRAST_WEIGHT = 0.7f
 
     fun fit(
         placement: ClockPlacement,
@@ -57,7 +62,14 @@ internal object AutoClockPlacement {
         topTravel: Float = 0f,
         bottomTravel: Float = 0f,
         reserveDate: Boolean = false,
-        allowGrow: Boolean = false
+        allowGrow: Boolean = false,
+        /**
+         * The ink's luminance when it is fixed, so spots it would not stand
+         * out against cost more; null when the ink adapts to its backdrop.
+         */
+        inkLuma: Float? = null,
+        /** Largest growth tried with [allowGrow]; 1.5 = half again as big. */
+        maxGrow: Float = 1.5f
     ): ClockPlacement {
         if (screenAspect <= 0f || contentAspect <= 0f) return preferred
         val minTop = if (reserveDate) 0.102f else SAFE_TOP
@@ -67,16 +79,37 @@ internal object AutoClockPlacement {
         )
         val base = fitAt(preferred.centerX, preferred.top, preferred.height)
         if (scene?.subjectKnown != true) return base
+        val known: ClockScene = scene
+        // Beyond the subject: a spot that is visually busy, or one the ink
+        // would not stand out against, also costs — measured on the scene's
+        // light grid, which every photo has.
+        fun backdropCost(box: ClockBoxRect): Float {
+            if (!known.hasLight) return 0f
+            val backdrop = ClockAutoLook.backdrop(
+                samplesX = 7,
+                samplesY = 5,
+                x = { column -> viewport.u(box.left + (column + 0.5f) / 7f * box.width) },
+                y = { row -> viewport.v(box.top + (row + 0.5f) / 5f * box.height) },
+                lightAt = known::lightAt
+            )
+            val clutter = (backdrop.busyness - 0.06f).coerceAtLeast(0f) * BUSY_WEIGHT
+            val weakContrast = inkLuma?.let { ink ->
+                (MIN_CONTRAST - abs(ink - backdrop.luma)).coerceAtLeast(0f) * CONTRAST_WEIGHT
+            } ?: 0f
+            return clutter + weakContrast
+        }
+        fun cost(box: ClockBoxRect) = coverage(box, known, viewport) + backdropCost(box)
         var winner = base
-        var best = coverage(ClockBoxPlacement.contentBox(base, contentAspect, screenAspect), scene, viewport)
+        var best = cost(ClockBoxPlacement.contentBox(base, contentAspect, screenAspect))
         if (best <= 0.035f && !allowGrow) return base
-        for (scale in if (allowGrow) growScales else scales) {
+        val sizes = if (allowGrow) growScales.filter { it <= maxGrow + 1e-3f } else scales.toList()
+        for (scale in sizes) {
             val size = base.height * scale
             for (row in -1 until yPositions.size) for (col in -1 until xPositions.size) {
                 val x = if (col == -1) base.centerX else xPositions[col]
                 val y = if (row == -1) base.top else yPositions[row]
                 val candidate = fitAt(x, y, size)
-                val cost = coverage(ClockBoxPlacement.contentBox(candidate, contentAspect, screenAspect), scene, viewport) +
+                val cost = cost(ClockBoxPlacement.contentBox(candidate, contentAspect, screenAspect)) +
                     abs(candidate.centerX - base.centerX) * 0.14f +
                     abs(candidate.top - base.top) * 0.25f + (1f - scale) * 0.36f
                 if (cost < best - 0.002f) {

@@ -3,6 +3,7 @@ package com.app.nosatmosphereeffect.renderer.vulkan
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import com.app.nosatmosphereeffect.clock.ClockAdaptation
 import com.app.nosatmosphereeffect.clock.ClockFinish
 import com.app.nosatmosphereeffect.clock.ClockInfo
 import com.app.nosatmosphereeffect.clock.ClockFont
@@ -104,6 +105,10 @@ internal class VulkanClockTextureUploader(context: Context) {
     var info: ClockInfo
         get() = face.info
         set(value) { face.info = value }
+    /** Adaptation level and preferred size; see ClockAdaptation. */
+    var adaptation: ClockAdaptation
+        get() = face.adaptation
+        set(value) { face.adaptation = value }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean

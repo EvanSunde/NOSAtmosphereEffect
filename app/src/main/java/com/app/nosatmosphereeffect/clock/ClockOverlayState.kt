@@ -77,6 +77,8 @@ data class ClockOverlayState(
     val parallax: Boolean = false,
     /** Extra after the date; see [ClockInfo]. */
     val info: ClockInfo = ClockInfo.DEFAULT,
+    /** How boldly it adapts and how big it prefers to be; see [ClockAdaptation]. */
+    val adaptation: ClockAdaptation = ClockAdaptation.DEFAULT,
     /** The stored preference; may be [ClockPalette.AUTO]. */
     val requestedColor: Int = AtmosphereClockPolicy.DEFAULT_COLOR,
     /** Already resolved — never [ClockPalette.AUTO]. */

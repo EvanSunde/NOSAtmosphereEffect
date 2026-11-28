@@ -99,6 +99,10 @@ class ClockTextureProvider(context: Context) {
     var info: ClockInfo
         get() = face.info
         set(value) { face.info = value }
+    /** Adaptation level and preferred size; see ClockAdaptation. */
+    var adaptation: ClockAdaptation
+        get() = face.adaptation
+        set(value) { face.adaptation = value }
 
     /** The Adaptive face tints each digit by what is behind it. */
     var adaptiveColors: Boolean

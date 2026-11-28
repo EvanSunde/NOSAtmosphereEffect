@@ -82,6 +82,8 @@ object AtmosphereClockPolicy {
     const val PARALLAX_KEY = "atmosphere_clock_parallax"
     /** [ClockInfo.encode]d extra on the date line. */
     const val INFO_KEY = "atmosphere_clock_info"
+    /** [ClockAdaptation.encode]d level and size. */
+    const val ADAPTATION_KEY = "atmosphere_clock_adaptation"
     /**
      * Stored as an ARGB int. [ClockPalette.AUTO] (0) means "follow the
      * wallpaper", which is the default — a plain white clock reads as pasted
@@ -226,6 +228,7 @@ object AtmosphereClockPolicy {
         FINISH_KEY,
         PARALLAX_KEY,
         INFO_KEY,
+        ADAPTATION_KEY,
         OPACITY_KEY
     )
 

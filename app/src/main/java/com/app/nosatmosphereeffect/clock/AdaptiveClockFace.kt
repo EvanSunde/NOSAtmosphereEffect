@@ -63,6 +63,15 @@ internal class AdaptiveClockFace {
      * subject". Off, the subject is ignored and every digit runs full length.
      */
     var adaptToSubject: Boolean = true
+
+    /** How far the digits bend; see [ClockAdaptation.Level.bend]. Changing it refits. */
+    var bendScale: Float = 1f
+        set(value) {
+            if (field != value) {
+                field = value
+                fitKey = null
+            }
+        }
     var depthLayers = ClockDepthLayers.FRONT
     private var depthGrid: ClockDepthGrid? = null
     private var hoursBehind = false
@@ -273,6 +282,7 @@ internal class AdaptiveClockFace {
     /** Forgets the fit, so the next frame measures from scratch without animating. */
     fun reset() {
         fitKey = null
+        readableBySlot.clear()
     }
 
     /**
@@ -528,7 +538,7 @@ internal class AdaptiveClockFace {
                 lightAt = if (scene.hasLight) ({ x, y ->
                     scene.lightAt(view.u(box.left + x * unitX), view.v(box.top + y * unitY))
                 }) else null
-            )
+            ).scaledBy(bendScale)
             // Measure again along the bent lane so its new ink also clears the silhouette.
             targets[lane] = fitLength(contours[lane]).coerceAtMost(targets[lane])
             val hasBehind = if (stacked) hoursBehind || minutesBehind
@@ -556,8 +566,8 @@ internal class AdaptiveClockFace {
         }
         val hourCoverage = AutoClockPlacement.coverage(hours, scene, view)
         val minuteCoverage = AutoClockPlacement.coverage(minutes, scene, view)
-        hoursBehind = depthLayers.hidesHours(hourCoverage, minuteCoverage)
-        minutesBehind = depthLayers.hidesMinutes(hourCoverage, minuteCoverage)
+        hoursBehind = depthLayers.hidesHours(hourCoverage, minuteCoverage, wasHidden = hoursBehind)
+        minutesBehind = depthLayers.hidesMinutes(hourCoverage, minuteCoverage, wasHidden = minutesBehind)
         if (hoursBehind || minutesBehind) {
             depthGrid = ClockDepthGrid.build(
                 box, AdaptiveClockGlyphs.boxWidth(stacked), AdaptiveClockGlyphs.boxHeight(stacked), scene, view
@@ -578,7 +588,9 @@ internal class AdaptiveClockFace {
         laneLength: Float,
         maskX: Float,
         maskY: Float,
-        halfStroke: Float
+        halfStroke: Float,
+        /** The last answer for this slot, or null: the bar to change it is higher. */
+        wasReadable: Boolean?
     ): Boolean {
         var ink = 0
         var visible = 0
@@ -595,8 +607,20 @@ internal class AdaptiveClockFace {
                 if (grid.at(screenX, maskRow) < 132) visible++
             }
         }
-        return ink > 0 && visible * 100 >= ink * ClockDepthLayers.MIN_VISIBLE_PERCENT
+        val bar = when (wasReadable) {
+            true -> ClockDepthLayers.KEEP_VISIBLE_PERCENT
+            false -> ClockDepthLayers.ENTER_VISIBLE_PERCENT
+            null -> ClockDepthLayers.MIN_VISIBLE_PERCENT
+        }
+        return ink > 0 && visible * 100 >= ink * bar
     }
+
+    /**
+     * Each slot's last readability answer, so a digit near the bar does not
+     * flip between behind and in front from one animation frame to the next.
+     * Keyed by the slot's position; cleared with the fit.
+     */
+    private val readableBySlot = HashMap<Int, Boolean>()
 
     // ---------------------------------------------------------------- paint
 
@@ -635,7 +659,13 @@ internal class AdaptiveClockFace {
         val laneWidth = if (character == ':') AdaptiveClockGlyphs.COLON_WIDTH else AdaptiveClockGlyphs.DIGIT_WIDTH
         val center = laneWidth / 2f
         val activeMask = mask?.takeIf {
-            readableMask(it, skeleton, contour, center, depth, laneLength, maskX, maskY, half)
+            val slotKey = (maskX * 64f).roundToInt() * 4099 + (maskY * 64f).roundToInt()
+            val readable = readableMask(it, skeleton, contour, center, depth, laneLength, maskX, maskY, half,
+                wasReadable = readableBySlot[slotKey])
+            // Arrival glides move the key, so keep the map small.
+            if (readableBySlot.size > 48) readableBySlot.clear()
+            readableBySlot[slotKey] = readable
+            readable
         }
         val left = if (warped) min(0f, skeleton.minX - reach) - ClockContour.MAX_OVERHANG else skeleton.minX - reach
         val right = if (warped) max(laneWidth, skeleton.maxX + reach) + ClockContour.MAX_OVERHANG else skeleton.maxX + reach
