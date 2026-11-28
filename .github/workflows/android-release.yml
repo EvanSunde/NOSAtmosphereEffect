@@ -27,16 +27,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      # gradle/gradle-daemon-jvm.properties asks for a JetBrains JDK 21.
-      - name: Set up JDK 21 (JetBrains)
+      # Temurin comes from Adoptium, so it does not spend the GitHub API rate
+      # limit that the JetBrains lookup kept hitting on shared runner IPs.
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           java-version: '21'
-          distribution: 'jetbrains'
+          distribution: 'temurin'
           cache: gradle
-          # The JetBrains JDK is looked up through the GitHub API; anonymous
-          # lookups from shared runner IPs hit the rate limit and fail the job.
-          token: ${{ github.token }}
+
+      # gradle/gradle-daemon-jvm.properties asks for a JetBrains JDK, which
+      # Gradle would otherwise download through foojay. Any JDK 21 builds this
+      # app (it targets Java 17), so CI runs the daemon on the one above.
+      - name: Use the runner JDK for the Gradle daemon
+        run: rm -f gradle/gradle-daemon-jvm.properties
 
       - name: Install Android NDK
         run: |
